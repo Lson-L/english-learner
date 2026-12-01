@@ -655,6 +655,11 @@ tests/（共 678 个用例，全部 mock AI、无网络）
 - **日志读取**：`read_log_tail()` 只 seek 到末尾 256 KB；从中间开始时丢掉第一行；
   `utf-8 errors="replace"` 容错。日志查看器按关键字逐行筛选，注释里已说明
   多行堆栈会丢上下文；
+- **控制台日志统一 UTF-8**：`setup_logging()` 先用 `_ensure_utf8_console(sys.stderr)`
+  重配流编码。Windows 下 Python 只对真实控制台走 Unicode API，输出被管道接走
+  （Git Bash / mintty 就是管道）时按系统 ANSI 代码页（简体中文 cp936）编码，
+  终端却按 UTF-8 解码，中文日志会乱码；cmd / PowerShell 控制台本身已是 UTF-8，
+  判断后跳过。文件日志始终 `encoding="utf-8"`；
 - **日志查看器不要设 font-family**：项目约定所有英文外观由 `gui/fonts.py` +
   全局 QSS 决定（CLAUDE.md 第 9 条），即使是日志窗口也不单独设等宽字体；
 - **导出**：`ai_calls` 是第十一张表；`ExportService` 的构造参数新增

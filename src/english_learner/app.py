@@ -23,6 +23,7 @@ import logging
 import sys
 from collections.abc import Sequence
 from logging.handlers import RotatingFileHandler
+from typing import TextIO
 
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
@@ -41,6 +42,27 @@ _STARTUP_MESSAGES: dict[bool, tuple[str, str, str]] = {
     False: ("正在加载界面组件…", "正在检查数据…", "正在准备主界面…"),
     True: ("loading components…", "checking data…", "preparing workspace…"),
 }
+
+
+def _ensure_utf8_console(stream: TextIO) -> None:
+    """把控制台输出改成 UTF-8，避免 Git Bash 里中文日志乱码。
+
+    Windows 下 Python 只对“真实控制台”走 Unicode API；输出被管道接走时
+    （Git Bash / mintty 就是管道）会按系统 ANSI 代码页编码，简体中文环境
+    是 cp936（GBK），而 mintty 按 UTF-8 解码，日志里的中文就成了乱码。
+    cmd / PowerShell 的控制台本身已是 UTF-8，这里判断后直接跳过。
+
+    Java 对照：≈ `new PrintStream(System.out, true, StandardCharsets.UTF_8)`，
+    显式指定字符集，不依赖平台默认编码。
+    """
+    encoding = getattr(stream, "encoding", "") or ""
+    if encoding.lower().replace("-", "").replace("_", "") == "utf8":
+        return
+    try:
+        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    except (AttributeError, ValueError, OSError):
+        # 被测试框架 / pythonw 替换过的流可能不支持重配置，保持原样即可。
+        pass
 
 
 def setup_logging() -> None:
@@ -68,6 +90,7 @@ def setup_logging() -> None:
     root.addHandler(file_handler)
 
     if sys.stderr is not None:
+        _ensure_utf8_console(sys.stderr)
         console = logging.StreamHandler(sys.stderr)
         console.setFormatter(formatter)
         root.addHandler(console)
