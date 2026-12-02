@@ -132,7 +132,7 @@ class StubService:
 
 
 def drain(dialog: BackTranslationDialog) -> None:
-    worker = dialog._worker
+    worker = dialog._slot.worker
     if worker is not None:
         assert worker.wait(3000) is True
     for _ in range(5):

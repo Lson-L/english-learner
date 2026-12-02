@@ -28,7 +28,7 @@ from ..services.app_context import AppContext
 from ..services.level_feedback_service import LevelAdjustment
 from .pages.common import Card, divider, set_status
 from .widgets import busy_progress_bar
-from .workers import TaskWorker, retire_worker
+from .workers import TaskSlot
 
 QUICK_FEEDBACKS: tuple[str, ...] = (
     "太难了，生词太多",
@@ -50,7 +50,7 @@ class LevelFeedbackDialog(QDialog):
         super().__init__(parent)
         self._context = context
         self._article = article
-        self._worker: TaskWorker | None = None
+        self._slot = TaskSlot(on_busy_changed=self._set_busy)
         self.result_outcome: LevelAdjustment | None = None
 
         self.setWindowTitle("调整阅读难度 · Daily English")
@@ -188,7 +188,7 @@ class LevelFeedbackDialog(QDialog):
         self._feedback_edit.setFocus()
 
     def _submit(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
 
         feedback = self._feedback_edit.toPlainText().strip()
@@ -198,19 +198,17 @@ class LevelFeedbackDialog(QDialog):
             return
 
         service = self._context.level_feedback_service()
-        self._set_busy(True)
         set_status(
             self._status,
             "正在重新评估等级并生成新文章，可能需要 20~40 秒…",
             "loading",
         )
 
-        worker = TaskWorker(lambda: service.adjust(feedback))
-        worker.succeeded.connect(self._on_succeeded)
-        worker.failed.connect(self._on_failed)
-        worker.finished.connect(self._on_finished)
-        self._worker = worker
-        worker.start()
+        self._slot.start(
+            lambda: service.adjust(feedback),
+            on_success=self._on_succeeded,
+            on_failure=self._on_failed,
+        )
 
     def _on_succeeded(self, result: object) -> None:
         if not isinstance(result, LevelAdjustment):
@@ -221,10 +219,6 @@ class LevelFeedbackDialog(QDialog):
 
     def _on_failed(self, message: str) -> None:
         set_status(self._status, message, "error")
-
-    def _on_finished(self) -> None:
-        self._worker = None
-        self._set_busy(False)
 
     def _set_busy(self, busy: bool) -> None:
         self._feedback_edit.setEnabled(not busy)
@@ -237,11 +231,8 @@ class LevelFeedbackDialog(QDialog):
         self._busy_progress.setVisible(busy)
 
     def _on_cancel_clicked(self) -> None:
-        worker = self._worker
-        if worker is not None and worker.isRunning():
-            if retire_worker(worker):
-                self._worker = None
-                self._set_busy(False)
+        if self._slot.busy():
+            if self._slot.cancel():
                 set_status(
                     self._status,
                     "已取消重新评估，当前等级与文章保持不变。",
@@ -252,13 +243,13 @@ class LevelFeedbackDialog(QDialog):
 
     # ------------------------------------------------------------ 关闭保护
     def reject(self) -> None:  # noqa: D401 - Qt 约定
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             QMessageBox.information(self, "请稍候", "正在重新评估，请等待结果后再关闭。")
             return
         super().reject()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt 约定
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             QMessageBox.information(self, "请稍候", "正在重新评估，请等待结果后再关闭。")
             event.ignore()
             return

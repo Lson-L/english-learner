@@ -255,7 +255,7 @@ def test_reader_enriches_in_background_after_adding(
 
     page._on_add_requested()
 
-    worker = page._enrich_worker
+    worker = page._enrich_slot.worker
     assert worker is not None
     assert worker.wait(3000)
 

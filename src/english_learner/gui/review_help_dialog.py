@@ -31,7 +31,7 @@ from ..services.srs import RATING_VAGUE
 from .i18n import refresh_buttons
 from .pages.common import set_status
 from .widgets import busy_progress_bar
-from .workers import TaskWorker, retire_worker
+from .workers import TaskSlot, TaskWorker
 
 # 弹窗与屏幕边缘的留白：窗口边框 + 任务栏，避免贴边。
 _SCREEN_MARGIN = 48
@@ -66,7 +66,7 @@ class ReviewHelpDialog(QDialog):
         self._word = word
         self._rating = rating
         self._service = service or context.review_help_service()
-        self._worker: TaskWorker | None = None
+        self._slot = TaskSlot(on_busy_changed=self._set_busy)
         self._advice = ""
         self._result_ready = False
         self._reason_buttons: list[QPushButton] = []
@@ -317,7 +317,7 @@ class ReviewHelpDialog(QDialog):
         if self._result_ready:
             self.accept()
             return
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
 
         reason = self.result_reason
@@ -326,15 +326,12 @@ class ReviewHelpDialog(QDialog):
         level = self._context.level()
         service = self._service
 
-        self._set_busy(True)
         set_status(self._status, "AI 正在分析你的困难，请稍候…", "loading")
-        worker = TaskWorker(lambda: service.help(word, rating, reason, level))
-        worker.succeeded.connect(self._on_help_ready)
-        worker.failed.connect(self._on_help_failed)
-        worker.cancelled.connect(self._on_worker_finished)
-        worker.finished.connect(self._on_worker_finished)
-        self._worker = worker
-        worker.start()
+        self._slot.start(
+            lambda: service.help(word, rating, reason, level),
+            on_success=self._on_help_ready,
+            on_failure=self._on_help_failed,
+        )
 
     def _on_help_ready(self, result: object) -> None:
         if not isinstance(result, ReviewHelpResult):
@@ -362,10 +359,6 @@ class ReviewHelpDialog(QDialog):
         self._submit_button.setText("重试")
         set_status(self._status, message, "error")
 
-    def _on_worker_finished(self) -> None:
-        self._worker = None
-        self._set_busy(False)
-
     def _set_busy(self, busy: bool) -> None:
         self._submit_button.setEnabled(not busy)
         # 忙碌时「跳过」变成「取消请求」：放弃结果，界面立即恢复。
@@ -381,11 +374,8 @@ class ReviewHelpDialog(QDialog):
 
     # ------------------------------------------------------------------ 关闭
     def _skip(self) -> None:
-        worker = self._worker
-        if worker is not None and worker.isRunning():
-            if retire_worker(worker):
-                self._worker = None
-                self._set_busy(False)
+        if self._slot.busy():
+            if self._slot.cancel():
                 set_status(
                     self._status,
                     "已取消 AI 请求；可以重新请求，或直接跳过记录。",
@@ -397,14 +387,9 @@ class ReviewHelpDialog(QDialog):
 
     def reject(self) -> None:  # noqa: D401 - Qt 约定的方法名
         # 请求进行中不允许关闭，避免 QThread 被销毁。
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         super().reject()
 
     def shutdown(self, timeout_ms: int = 3000) -> TaskWorker | None:
-        worker = self._worker
-        if worker is None or worker.isFinished():
-            return None
-        if worker.stop(timeout_ms):
-            return None
-        return worker
+        return self._slot.shutdown(timeout_ms)

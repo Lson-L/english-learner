@@ -119,7 +119,7 @@ def test_export_json_button_writes_backup(tmp_path: Path, monkeypatch: pytest.Mo
     )
 
     page._export_json()
-    worker = page._worker
+    worker = page._slot.worker
     assert worker is not None
     assert worker.wait(5000) is True
 
@@ -129,7 +129,7 @@ def test_export_json_button_writes_backup(tmp_path: Path, monkeypatch: pytest.Mo
     assert "导出完成" in page._export_status.text()
     assert "生词 1" in page._export_status.text()
     assert page._export_json_button.isEnabled() is True
-    assert page._worker is None
+    assert page._slot.worker is None
     db.close()
 
 

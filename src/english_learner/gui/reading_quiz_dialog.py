@@ -51,7 +51,7 @@ from ..services.reading_quiz_service import (
 from .pages.common import Card, divider, set_status
 from .self_assessment_dialog import SelfAssessmentDialog
 from .widgets import busy_progress_bar
-from .workers import TaskWorker, retire_worker
+from .workers import TaskSlot, TaskWorker
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,7 @@ class ReadingQuizDialog(QDialog):
         self._context = context
         self._article = article
         self._service = service or context.reading_quiz_service()
-        self._worker: TaskWorker | None = None
+        self._slot = TaskSlot(on_busy_changed=self._set_busy)
         # 取消后据此把界面恢复到对应的可重试状态。
         self._busy_phase = ""
         self._mode = MODE_LOADING
@@ -269,7 +269,7 @@ class ReadingQuizDialog(QDialog):
 
     # ---------------------------------------------------------------- 出题
     def _start_generation(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
 
         article = self._article
@@ -279,15 +279,13 @@ class ReadingQuizDialog(QDialog):
         self._busy_phase = "loading"
         self._set_mode(MODE_LOADING, "请稍候", primary_enabled=False)
         set_status(self._loading_status, "正在根据文章出题，请稍候…", "loading")
-        self._set_busy(True)
 
-        worker = TaskWorker(lambda: service.get_or_create(article, level))
-        worker.succeeded.connect(self._on_quiz_ready)
-        worker.failed.connect(self._on_quiz_failed)
-        worker.cancelled.connect(self._on_worker_finished)
-        worker.finished.connect(self._on_worker_finished)
-        self._worker = worker
-        worker.start()
+        self._slot.start(
+            lambda: service.get_or_create(article, level),
+            on_success=self._on_quiz_ready,
+            on_failure=self._on_quiz_failed,
+            on_finished=self._on_worker_finished,
+        )
 
     def _on_quiz_ready(self, result: object) -> None:
         if not isinstance(result, ReadingQuiz):
@@ -566,7 +564,7 @@ class ReadingQuizDialog(QDialog):
         return tuple(edit.toPlainText().strip() for edit in self._production_edits)
 
     def _advance_stage(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         quiz = self._quiz
         if quiz is None:
@@ -586,16 +584,12 @@ class ReadingQuizDialog(QDialog):
         service = self._service
         self._busy_phase = "stage"
         set_status(self._quiz_status, "正在根据第一轮表现生成边界题，请稍候…", "loading")
-        self._set_busy(True)
-        worker = TaskWorker(
-            lambda: service.advance_stage(article, quiz, answers, choice_notes=notes)
+        self._slot.start(
+            lambda: service.advance_stage(article, quiz, answers, choice_notes=notes),
+            on_success=self._on_stage_two_ready,
+            on_failure=self._on_stage_failed,
+            on_finished=self._on_worker_finished,
         )
-        worker.succeeded.connect(self._on_stage_two_ready)
-        worker.failed.connect(self._on_stage_failed)
-        worker.cancelled.connect(self._on_worker_finished)
-        worker.finished.connect(self._on_worker_finished)
-        self._worker = worker
-        worker.start()
 
     def _on_stage_two_ready(self, result: object) -> None:
         if not isinstance(result, ReadingQuiz):
@@ -612,7 +606,7 @@ class ReadingQuizDialog(QDialog):
         self._set_mode(MODE_QUIZ, "重新生成第二轮", primary_enabled=True)
 
     def _submit_answers(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         quiz = self._quiz
         if quiz is None:
@@ -660,8 +654,7 @@ class ReadingQuizDialog(QDialog):
 
         self._busy_phase = "grading"
         set_status(self._quiz_status, "AI 正在批改并生成讲评，请稍候…", "loading")
-        self._set_busy(True)
-        worker = TaskWorker(
+        self._slot.start(
             lambda: service.submit(
                 article,
                 quiz,
@@ -670,14 +663,11 @@ class ReadingQuizDialog(QDialog):
                 self_report=self_report,
                 production_texts=productions,
                 choice_notes=notes,
-            )
+            ),
+            on_success=self._on_graded,
+            on_failure=self._on_grading_failed,
+            on_finished=self._on_worker_finished,
         )
-        worker.succeeded.connect(self._on_graded)
-        worker.failed.connect(self._on_grading_failed)
-        worker.cancelled.connect(self._on_worker_finished)
-        worker.finished.connect(self._on_worker_finished)
-        self._worker = worker
-        worker.start()
 
     def _on_graded(self, result: object) -> None:
         if not isinstance(result, QuizOutcome):
@@ -1038,7 +1028,7 @@ class ReadingQuizDialog(QDialog):
         self._stack.setCurrentIndex(_MODE_INDEX[mode])
         self._primary_button.setText(primary_text)
         self._primary_enabled = primary_enabled
-        if self._worker is None or self._worker.isFinished():
+        if not self._slot.busy():
             self._primary_button.setEnabled(primary_enabled)
 
     def _primary_clicked(self) -> None:
@@ -1064,17 +1054,14 @@ class ReadingQuizDialog(QDialog):
             self._primary_button.setEnabled(self._primary_enabled)
 
     def _on_cancel_clicked(self) -> None:
-        worker = self._worker
-        if worker is None or worker.isFinished():
+        if not self._slot.busy():
             self.reject()
             return
 
         phase = self._busy_phase
-        if not retire_worker(worker):
+        if not self._slot.cancel():
             return
-        self._worker = None
         self._busy_phase = ""
-        self._set_busy(False)
 
         if phase == "loading":
             set_status(self._loading_status, "已取消出题，可以重试。", "hint")
@@ -1087,9 +1074,7 @@ class ReadingQuizDialog(QDialog):
             self._set_mode(MODE_QUIZ, "重新提交", primary_enabled=True)
 
     def _on_worker_finished(self) -> None:
-        self._worker = None
         self._busy_phase = ""
-        self._set_busy(False)
 
     # ---------------------------------------------------------------- 首次自评
     def exec(self) -> int:
@@ -1111,9 +1096,7 @@ class ReadingQuizDialog(QDialog):
         if not choice:
             # 用户放弃：放弃已在后台发出的出题请求，不打开检测。
             self.self_report_cancelled = True
-            retire_worker(self._worker)
-            self._worker = None
-            self._busy_phase = ""
+            self._slot.cancel()
             return False
         self._initial_self_report = choice
         self._save_self_report()
@@ -1166,13 +1149,13 @@ class ReadingQuizDialog(QDialog):
 
     # ------------------------------------------------------------ 关闭保护
     def reject(self) -> None:  # noqa: D401 - Qt 约定
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             QMessageBox.information(self, "请稍候", "AI 正在处理，请等结果出来后再关闭。")
             return
         super().reject()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt 约定
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             QMessageBox.information(self, "请稍候", "AI 正在处理，请等结果出来后再关闭。")
             event.ignore()
             return
@@ -1180,12 +1163,7 @@ class ReadingQuizDialog(QDialog):
 
     def shutdown(self, timeout_ms: int = 3000) -> TaskWorker | None:
         """供主窗口兜底收尾：取消并等待后台线程。"""
-        worker = self._worker
-        if worker is None or worker.isFinished():
-            return None
-        if worker.stop(timeout_ms):
-            return None
-        return worker
+        return self._slot.shutdown(timeout_ms)
 
 
 __all__ = ["ReadingQuizDialog"]

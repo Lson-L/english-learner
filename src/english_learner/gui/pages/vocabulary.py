@@ -37,7 +37,7 @@ from ...services.app_context import AppContext
 from ...services.srs import RATING_LABELS
 from ..meaning_text import display_meaning_text, flatten_meaning_text
 from ..widgets import busy_progress_bar
-from ..workers import TaskWorker, retire_worker
+from ..workers import TaskSlot, TaskWorker
 from .common import PageHeader, set_status
 
 STATUS_LABELS: dict[str, str] = {
@@ -130,7 +130,7 @@ class VocabularyPage(QWidget):
         self._last_filter_index = 0
         self._last_search_text = ""
         self._last_sort_index = 0
-        self._worker: TaskWorker | None = None
+        self._slot = TaskSlot()
         # 切换选中行时也可能有未保存释义：置位期间忽略 itemSelectionChanged，
         # 避免恢复选中行或保存后的 refresh() 再次触发询问。
         self._suppress_selection_check = False
@@ -749,12 +749,9 @@ class VocabularyPage(QWidget):
     # -------------------------------------------------------------- 记忆方法
     def _on_mnemonic_clicked(self) -> None:
         """生成中再点一次 = 取消；取消后旧请求转入后台，界面立即恢复。"""
-        worker = self._worker
-        if worker is not None and worker.isRunning():
-            if retire_worker(worker):
-                self._worker = None
+        if self._slot.busy():
+            if self._slot.cancel():
                 set_status(self._status, "已取消生成记忆方法。", "hint")
-                self._on_mnemonic_finished()
             return
         self._generate_mnemonic()
 
@@ -762,7 +759,7 @@ class VocabularyPage(QWidget):
         word = self._selected
         if word is None or word.id is None:
             return
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         if self._has_unsaved_changes():
             set_status(
@@ -780,13 +777,12 @@ class VocabularyPage(QWidget):
         self._mnemonic_progress.setVisible(True)
         set_status(self._status, "AI 正在生成记忆方法…", "loading")
 
-        worker = TaskWorker(lambda: service.generate_mnemonic(word, level))
-        worker.succeeded.connect(self._on_mnemonic_ready)
-        worker.failed.connect(self._on_mnemonic_failed)
-        worker.cancelled.connect(self._on_mnemonic_finished)
-        worker.finished.connect(self._on_mnemonic_finished)
-        self._worker = worker
-        worker.start()
+        self._slot.start(
+            lambda: service.generate_mnemonic(word, level),
+            on_success=self._on_mnemonic_ready,
+            on_failure=self._on_mnemonic_failed,
+            on_finished=self._on_mnemonic_finished,
+        )
 
     def _on_mnemonic_ready(self, result: object) -> None:
         if not isinstance(result, Word):
@@ -799,7 +795,6 @@ class VocabularyPage(QWidget):
         set_status(self._status, message, "error")
 
     def _on_mnemonic_finished(self) -> None:
-        self._worker = None
         self._mnemonic_progress.setVisible(False)
         self._mnemonic_button.setEnabled(True)
         if self._selected is not None:
@@ -840,9 +835,4 @@ class VocabularyPage(QWidget):
 
     # ------------------------------------------------------------------ 关闭
     def shutdown(self, timeout_ms: int = 3000) -> TaskWorker | None:
-        worker = self._worker
-        if worker is None or worker.isFinished():
-            return None
-        if worker.stop(timeout_ms):
-            return None
-        return worker
+        return self._slot.shutdown(timeout_ms)

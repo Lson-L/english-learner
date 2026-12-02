@@ -34,7 +34,7 @@ from ..services.back_translation import SCORE_PER_SENTENCE, WRITING_ERROR_LABELS
 from ..services.back_translation_service import BackTranslationService
 from .pages.common import Card, divider, set_status
 from .widgets import busy_progress_bar
-from .workers import TaskWorker, retire_worker
+from .workers import TaskSlot
 
 
 class AttemptCard(Card):
@@ -164,7 +164,9 @@ class BackTranslationDialog(QDialog):
         self._context = context
         self._article = article
         self._service = service or context.back_translation_service()
-        self._worker: TaskWorker | None = None
+        # 出题 / 批改共用同一个后台槽位；忙闲由下方 `_set_busy` 手工控制
+        # （出题阶段只换加载卡，不显示“批改中”进度条）。
+        self._slot = TaskSlot()
         self._attempts: tuple[WritingAttempt, ...] = ()
         self._cards: list[AttemptCard] = []
         self._prepared = False
@@ -267,7 +269,7 @@ class BackTranslationDialog(QDialog):
         self._start_prepare()
 
     def _start_prepare(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         self._loading_card.show()
         self._prepared = False
@@ -275,12 +277,12 @@ class BackTranslationDialog(QDialog):
         self._submit_button.setText("请稍候")
         set_status(self._status, "正在准备题目…", "loading")
 
-        worker = TaskWorker(lambda: self._service.load_or_create(self._article))
-        worker.succeeded.connect(self._on_prepared)
-        worker.failed.connect(self._on_prepare_failed)
-        worker.finished.connect(self._on_worker_finished)
-        self._worker = worker
-        worker.start()
+        self._slot.start(
+            lambda: self._service.load_or_create(self._article),
+            on_success=self._on_prepared,
+            on_failure=self._on_prepare_failed,
+            on_finished=self._on_worker_finished,
+        )
 
     def _on_prepared(self, result: object) -> None:
         if not isinstance(result, tuple) or not result:
@@ -326,7 +328,7 @@ class BackTranslationDialog(QDialog):
 
     # ------------------------------------------------------------------ 交互
     def _submit(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         if not self._prepared:
             self._start_prepare()
@@ -342,12 +344,12 @@ class BackTranslationDialog(QDialog):
         self._grade_failed = False
         self._set_busy(True)
         set_status(self._status, "AI 正在对照原句批改，通常需要 5~15 秒…", "loading")
-        worker = TaskWorker(lambda: self._service.grade(self._article, answers))
-        worker.succeeded.connect(self._on_graded)
-        worker.failed.connect(self._on_grade_failed)
-        worker.finished.connect(self._on_worker_finished)
-        self._worker = worker
-        worker.start()
+        self._slot.start(
+            lambda: self._service.grade(self._article, answers),
+            on_success=self._on_graded,
+            on_failure=self._on_grade_failed,
+            on_finished=self._on_worker_finished,
+        )
 
     def _on_graded(self, result: object) -> None:
         if not isinstance(result, tuple) or not result:
@@ -391,20 +393,16 @@ class BackTranslationDialog(QDialog):
             self._submit_button.setText("正在批改…")
 
     def _on_close_clicked(self) -> None:
-        worker = self._worker
-        if worker is not None and worker.isRunning():
-            if retire_worker(worker):
-                self._worker = None
+        if self._slot.busy():
+            if self._slot.cancel():
                 # 出题阶段取消时要把“正在准备题目”卡片收掉，否则会一直挡在上面。
                 if not self._prepared:
                     self._loading_card.hide()
-                self._on_worker_finished()
                 set_status(self._status, "已取消 AI 请求，可以重新提交或直接关闭。", "hint")
             return
         self.reject()
 
     def _on_worker_finished(self) -> None:
-        self._worker = None
         self._set_busy(False)
         if not self._prepared:
             self._submit_button.setText("重试")
@@ -418,13 +416,13 @@ class BackTranslationDialog(QDialog):
 
     # ------------------------------------------------------------ 关闭保护
     def reject(self) -> None:  # noqa: D401 - Qt 约定
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             QMessageBox.information(self, "请稍候", "AI 正在处理，请等待结果后再关闭。")
             return
         super().reject()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt 约定
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             QMessageBox.information(self, "请稍候", "AI 正在处理，请等待结果后再关闭。")
             event.ignore()
             return

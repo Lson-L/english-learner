@@ -29,7 +29,7 @@ from ..services.app_context import AppContext
 from ..services.weekly_review_service import WeeklyReviewService
 from .pages.common import Card, divider
 from .widgets import busy_progress_bar
-from .workers import TaskWorker, retire_worker
+from .workers import TaskSlot, TaskWorker
 
 
 class WeeklyReviewDialog(QDialog):
@@ -44,7 +44,7 @@ class WeeklyReviewDialog(QDialog):
         super().__init__(parent)
         self._context = context
         self._service = service or context.weekly_review_service()
-        self._worker: TaskWorker | None = None
+        self._slot = TaskSlot()
         self._review: WeeklyReview | None = None
         self._profile: Profile | None = context.profile()
 
@@ -120,7 +120,7 @@ class WeeklyReviewDialog(QDialog):
 
     # ---------------------------------------------------------------- 生成
     def _start_loading(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         profile = self._profile
         if profile is None:
@@ -145,13 +145,12 @@ class WeeklyReviewDialog(QDialog):
         self._busy_progress.setVisible(True)
 
         service = self._service
-        worker = TaskWorker(lambda: service.get_or_generate(profile))
-        worker.succeeded.connect(self._on_loaded)
-        worker.failed.connect(self._show_error)
-        worker.cancelled.connect(self._on_worker_finished)
-        worker.finished.connect(self._on_worker_finished)
-        self._worker = worker
-        worker.start()
+        self._slot.start(
+            lambda: service.get_or_generate(profile),
+            on_success=self._on_loaded,
+            on_failure=self._show_error,
+            on_finished=self._on_worker_finished,
+        )
 
     def _on_loaded(self, result: object) -> None:
         if not isinstance(result, WeeklyReview):
@@ -272,42 +271,33 @@ class WeeklyReviewDialog(QDialog):
                 widget.deleteLater()
 
     def _on_worker_finished(self) -> None:
-        self._worker = None
         self._keep_button.setEnabled(True)
         self._cancel_button.setText("取消")
         self._busy_progress.setVisible(False)
 
     def _on_cancel_clicked(self) -> None:
-        worker = self._worker
-        if worker is not None and worker.isRunning():
-            if retire_worker(worker):
-                self._worker = None
-                self._on_worker_finished()
+        if self._slot.busy():
+            if self._slot.cancel():
                 self._show_error("已取消生成复盘；本次没有修改任何数据。")
             return
         self.reject()
 
     # ------------------------------------------------------------ 关闭保护
     def reject(self) -> None:  # noqa: D401 - Qt 约定
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             QMessageBox.information(self, "请稍候", "AI 正在生成复盘，请等结果出来后再关闭。")
             return
         super().reject()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt 约定
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             QMessageBox.information(self, "请稍候", "AI 正在生成复盘，请等结果出来后再关闭。")
             event.ignore()
             return
         super().closeEvent(event)
 
     def shutdown(self, timeout_ms: int = 3000) -> TaskWorker | None:
-        worker = self._worker
-        if worker is None or worker.isFinished():
-            return None
-        if worker.stop(timeout_ms):
-            return None
-        return worker
+        return self._slot.shutdown(timeout_ms)
 
 
 __all__ = ["WeeklyReviewDialog"]

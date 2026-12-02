@@ -29,7 +29,7 @@ from ..services.config_store import AIConfig, AIProfile, AIProfiles, ConfigError
 from ..services.provider_presets import PRESETS
 from .pages.common import Card, divider, set_status
 from .widgets import busy_progress_bar
-from .workers import TaskWorker, retire_worker
+from .workers import TaskSlot
 
 STEP_TITLES_FIRST_RUN = (
     ("欢迎使用 Daily English", "三步完成初始化，之后每天打开就能学。"),
@@ -63,7 +63,7 @@ class OnboardingDialog(QDialog):
         self._profile = profile
         # 已有配置时是“管理配置”，文案不能再提首次启动与下一步测评。
         self._first_run = not store.load_profiles().profiles
-        self._worker: TaskWorker | None = None
+        self._slot = TaskSlot(on_busy_changed=self._set_busy)
         self._tested_config: AIConfig | None = None
         self._test_result: ConnectionResult | None = None
         self._loading = True
@@ -386,7 +386,7 @@ class OnboardingDialog(QDialog):
             self._refresh_done_summary()
 
     def _go_back(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         if self._stack.currentIndex() > 0:
             self._show_step(self._stack.currentIndex() - 1)
@@ -415,11 +415,8 @@ class OnboardingDialog(QDialog):
 
     # ----------------------------------------------------------- 连接测试
     def _test_connection(self) -> None:
-        worker = self._worker
-        if worker is not None and worker.isRunning():
-            if retire_worker(worker):
-                self._worker = None
-                self._set_busy(False)
+        if self._slot.busy():
+            if self._slot.cancel():
                 set_status(self._test_status, "已取消连接测试。", "hint")
             return
 
@@ -430,15 +427,13 @@ class OnboardingDialog(QDialog):
             self._invalidate_test()
             return
 
-        self._set_busy(True)
         set_status(self._test_status, f"正在连接 {config.base_url} …", "loading")
 
-        worker = TaskWorker(lambda: AIClient(config).test_connection())
-        worker.succeeded.connect(self._on_test_succeeded)
-        worker.failed.connect(self._on_test_failed)
-        worker.finished.connect(self._on_test_finished)
-        self._worker = worker
-        worker.start()
+        self._slot.start(
+            lambda: AIClient(config).test_connection(),
+            on_success=self._on_test_succeeded,
+            on_failure=self._on_test_failed,
+        )
 
     def _on_test_succeeded(self, result: object) -> None:
         if not isinstance(result, ConnectionResult):
@@ -459,10 +454,6 @@ class OnboardingDialog(QDialog):
         self._test_result = None
         self._primary_button.setEnabled(False)
         set_status(self._test_status, message, "error")
-
-    def _on_test_finished(self) -> None:
-        self._set_busy(False)
-        self._worker = None
 
     def _invalidate_test(self) -> None:
         """任何字段改动都会让之前的测试结果失效。"""
@@ -517,13 +508,13 @@ class OnboardingDialog(QDialog):
         self.accept()
 
     def reject(self) -> None:  # noqa: D401 - Qt 约定
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             QMessageBox.information(self, "请稍候", "连接测试正在进行，请等待结果后再关闭。")
             return
         super().reject()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt 约定
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             QMessageBox.information(self, "请稍候", "连接测试正在进行，请等待结果后再关闭。")
             event.ignore()
             return

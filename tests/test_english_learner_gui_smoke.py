@@ -427,7 +427,7 @@ def test_level_feedback_dialog_validation_and_quick_fill(tmp_path: Path) -> None
 
     dialog = LevelFeedbackDialog(context, article)
     dialog._submit()
-    assert dialog._worker is None
+    assert dialog._slot.worker is None
     assert "先写一句" in dialog._status.text()
 
     dialog._quick_buttons[0].click()
@@ -455,7 +455,7 @@ def test_assessment_dialog_builds_questionnaire(tmp_path: Path) -> None:
 
     # 未作答时提交会被拦下，不会启动评分线程
     dialog._submit()
-    assert dialog._worker is None
+    assert dialog._slot.worker is None
     assert "没有作答" in dialog._test_status.text()
 
     # 主动选“不知道”算有效作答，补充说明随答题卡一起收集

@@ -472,7 +472,7 @@ def test_reader_page_uses_floating_word_card(db: Database) -> None:
 
 
 def test_closing_word_card_releases_running_lookup(db: Database) -> None:
-    """查词进行中关闭卡片，要立刻释放 _worker 槽位，否则下一次双击被吞掉。"""
+    """查词进行中关闭卡片，要立刻释放后台槽位，否则下一次双击被吞掉。"""
     get_app()
     db.articles.insert(make_article())
     context = AppContext(
@@ -494,7 +494,7 @@ def test_closing_word_card_releases_running_lookup(db: Database) -> None:
     assert started.wait(1)
 
     # 模拟“AI 还没返回”的状态：槽位被占用、卡片处于加载中。
-    page._worker = worker
+    page._slot._worker = worker
     page._busy_phase = "lookup"
     page._pending = ("word", 0, 4, "")
     page._panel.show_loading("word")
@@ -502,7 +502,7 @@ def test_closing_word_card_releases_running_lookup(db: Database) -> None:
 
     page._hide_word_card()
 
-    assert page._worker is None
+    assert page._slot.worker is None
     assert page._busy_phase == ""
     assert page._pending is None
     assert page._panel.isHidden() is True
@@ -535,7 +535,7 @@ def test_reader_page_loads_cached_article_without_worker(db: Database) -> None:
     page = ReaderPage(context)
     page.on_activated()
 
-    assert page._worker is None
+    assert page._slot.worker is None
     assert page._view.toPlainText() == article.content
     assert "Small Habits" in page._title_label.text()
 
@@ -858,14 +858,14 @@ def test_reader_cancel_generation_frees_ui_immediately(db: Database) -> None:
     worker.start()
     assert started.wait(2.0) is True
 
-    page._worker = worker
+    page._slot._worker = worker
     page._busy_phase = "generate"
     page._set_busy(True)
     assert page._cancel_button.isHidden() is False
 
     page._on_cancel_clicked()
 
-    assert page._worker is None
+    assert page._slot.worker is None
     assert worker.is_cancelled() is True
     assert page._generation_failed is True
     assert page._generate_button.isHidden() is False
@@ -899,7 +899,7 @@ def test_reader_shutdown_returns_worker_that_ignores_cancel(db: Database) -> Non
     worker.start()
     assert started.wait(2.0) is True
 
-    page._worker = worker
+    page._slot._worker = worker
     stuck = page.shutdown(timeout_ms=100)
 
     assert stuck is worker
@@ -920,7 +920,7 @@ def test_reader_page_without_profile_does_not_generate(db: Database) -> None:
     page = ReaderPage(context)
     page.on_activated()
 
-    assert page._worker is None
+    assert page._slot.worker is None
     assert not page._generate_button.isHidden()
     assert page._quiz_button.isEnabled() is False
     assert "测评" in page._status.text()
@@ -1027,6 +1027,9 @@ class _StubWorker:
     def isRunning(self) -> bool:
         return False
 
+    def isFinished(self) -> bool:
+        return False
+
 
 def make_real_setup(db: Database) -> tuple[RealText, Article]:
     text = db.real_texts.upsert(
@@ -1064,7 +1067,7 @@ def test_start_generation_marks_real_article_overridden_on_success(
     page = ReaderPage(context)
     page.on_activated()
 
-    monkeypatch.setattr("english_learner.gui.pages.reader.TaskWorker", _StubWorker)
+    monkeypatch.setattr("english_learner.gui.workers.TaskWorker", _StubWorker)
     monkeypatch.setattr(context, "article_service", lambda: None)
 
     page._start_generation(regenerate=True)
@@ -1100,7 +1103,7 @@ def test_cancel_and_finish_clear_pending_real_override(db: Database) -> None:
     worker = TaskWorker(task)
     worker.start()
     assert started.wait(2.0) is True
-    page._worker = worker
+    page._slot._worker = worker
     page._busy_phase = "regenerate"
     page._real_override_ref = "b1-real"
 

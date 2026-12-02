@@ -447,7 +447,7 @@ def test_detail_shows_and_generates_mnemonic(
     monkeypatch.setattr(context, "dictionary_service", lambda: FakeDictionaryService())
 
     page._generate_mnemonic()
-    worker = page._worker
+    worker = page._slot.worker
     assert worker is not None
     assert worker.wait(3000) is True
     get_app().processEvents()
@@ -469,7 +469,7 @@ def test_mnemonic_generation_blocked_by_unsaved_meaning(db: Database, tmp_path: 
 
     page._generate_mnemonic()
 
-    assert page._worker is None
+    assert page._slot.worker is None
     assert "先保存" in page._status.text()
     assert page._has_unsaved_changes() is True
 

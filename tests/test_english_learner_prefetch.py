@@ -213,7 +213,7 @@ def test_reader_starts_prefetch_after_loading_article(
 
     page = ReaderPage(context)
     page._load_article(article)
-    worker = page._prefetch_worker
+    worker = page._prefetch_slot.worker
     assert worker is not None
     assert worker.wait(2000)
 
@@ -233,5 +233,5 @@ def test_reader_respects_disabled_prefetch(
     page = ReaderPage(context)
     page._load_article(article)
 
-    assert page._prefetch_worker is None
+    assert page._prefetch_slot.worker is None
     assert service.calls == []

@@ -128,7 +128,7 @@ def test_ai_advice_is_shown_and_persisted(db: Database, tmp_path: Path) -> None:
     dialog._reason_edit.setPlainText("和 resistant 混淆")
 
     dialog._submit()
-    worker = dialog._worker
+    worker = dialog._slot.worker
     assert worker is not None
     assert worker.wait(3000) is True
     get_app().processEvents()
@@ -157,7 +157,7 @@ def test_ai_failure_allows_retry_or_skip(db: Database, tmp_path: Path) -> None:
     )
 
     dialog._submit()
-    worker = dialog._worker
+    worker = dialog._slot.worker
     assert worker is not None
     assert worker.wait(3000) is True
     get_app().processEvents()

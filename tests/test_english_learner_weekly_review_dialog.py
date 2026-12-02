@@ -85,7 +85,7 @@ def test_loads_review_and_enables_apply(tmp_path: Path) -> None:
     service = StubWeeklyService(make_review())
 
     dialog = WeeklyReviewDialog(make_context(db, tmp_path), service=service)  # type: ignore[arg-type]
-    worker = dialog._worker
+    worker = dialog._slot.worker
     assert worker is not None
     assert worker.wait(3000) is True
     get_app().processEvents()
@@ -104,7 +104,7 @@ def test_apply_updates_profile_and_result(tmp_path: Path) -> None:
     db.profiles.save(Profile(cefr_level="B1"))
     service = StubWeeklyService(make_review())
     dialog = WeeklyReviewDialog(make_context(db, tmp_path), service=service)  # type: ignore[arg-type]
-    worker = dialog._worker
+    worker = dialog._slot.worker
     assert worker is not None
     assert worker.wait(3000) is True
     get_app().processEvents()
@@ -127,7 +127,7 @@ def test_keep_current_does_not_change_profile(tmp_path: Path) -> None:
     db.profiles.save(Profile(cefr_level="B1"))
     service = StubWeeklyService(make_review())
     dialog = WeeklyReviewDialog(make_context(db, tmp_path), service=service)  # type: ignore[arg-type]
-    worker = dialog._worker
+    worker = dialog._slot.worker
     assert worker is not None
     assert worker.wait(3000) is True
     get_app().processEvents()
@@ -148,7 +148,7 @@ def test_no_profile_shows_error_without_calling_ai(tmp_path: Path) -> None:
 
     dialog = WeeklyReviewDialog(make_context(db, tmp_path), service=service)  # type: ignore[arg-type]
 
-    assert dialog._worker is None
+    assert dialog._slot.worker is None
     assert service.calls == 0
     assert dialog._apply_button.isEnabled() is False
     assert dialog._keep_button.isEnabled() is True
@@ -163,7 +163,7 @@ def test_ai_failure_shows_error_and_allows_close(tmp_path: Path) -> None:
     service = StubWeeklyService(error=AIError("网关超时", "稍后重试"))
 
     dialog = WeeklyReviewDialog(make_context(db, tmp_path), service=service)  # type: ignore[arg-type]
-    worker = dialog._worker
+    worker = dialog._slot.worker
     assert worker is not None
     assert worker.wait(3000) is True
     get_app().processEvents()
@@ -183,7 +183,7 @@ def test_already_applied_review_disables_apply(tmp_path: Path) -> None:
     service = StubWeeklyService(make_review(suggested="B2", applied="B2"))
 
     dialog = WeeklyReviewDialog(make_context(db, tmp_path), service=service)  # type: ignore[arg-type]
-    worker = dialog._worker
+    worker = dialog._slot.worker
     assert worker is not None
     assert worker.wait(3000) is True
     get_app().processEvents()

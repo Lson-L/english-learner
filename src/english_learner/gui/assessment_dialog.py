@@ -43,7 +43,7 @@ from ..services.assessment_bank import (
 from ..services.assessment_service import AnswerSheet
 from .pages.common import Card, divider, set_status
 from .widgets import busy_progress_bar
-from .workers import TaskWorker, retire_worker
+from .workers import TaskSlot
 
 MODE_TEST = "test"
 MODE_SUCCESS = "success"
@@ -76,7 +76,7 @@ class AssessmentDialog(QDialog):
         super().__init__(parent)
         self._context = context
         self._set = assessment_set or get_set()
-        self._worker: TaskWorker | None = None
+        self._slot = TaskSlot(on_busy_changed=self._set_busy)
         self._mode = MODE_TEST
         self._comp_groups: list[QButtonGroup] = []
         self._vocab_groups: list[QButtonGroup] = []
@@ -361,7 +361,7 @@ class AssessmentDialog(QDialog):
             self._primary_button.setEnabled(True)
 
     def _show_test(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         self._set_mode(MODE_TEST)
 
@@ -419,7 +419,7 @@ class AssessmentDialog(QDialog):
         return sum(1 for group in groups if group.checkedId() == -1)
 
     def _submit(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
 
         unanswered = self._unanswered_questions()
@@ -435,16 +435,14 @@ class AssessmentDialog(QDialog):
         service = self._context.assessment_service()
         assessment_set = self._set
 
-        self._set_busy(True)
         set_status(self._test_status, "正在评分，请稍候…", "loading")
         set_status(self._result_status, "正在评分，请稍候…", "loading")
 
-        worker = TaskWorker(lambda: service.submit(assessment_set, sheet))
-        worker.succeeded.connect(self._on_submit_succeeded)
-        worker.failed.connect(self._on_submit_failed)
-        worker.finished.connect(self._on_submit_finished)
-        self._worker = worker
-        worker.start()
+        self._slot.start(
+            lambda: service.submit(assessment_set, sheet),
+            on_success=self._on_submit_succeeded,
+            on_failure=self._on_submit_failed,
+        )
 
     def _on_submit_succeeded(self, result: object) -> None:
         if not isinstance(result, Profile):
@@ -455,10 +453,6 @@ class AssessmentDialog(QDialog):
 
     def _on_submit_failed(self, message: str) -> None:
         self._show_fallback(message)
-
-    def _on_submit_finished(self) -> None:
-        self._set_busy(False)
-        self._worker = None
 
     def _manual_accept(self) -> None:
         cefr = self._manual_combo.currentText().upper()
@@ -480,25 +474,22 @@ class AssessmentDialog(QDialog):
         self._busy_progress.setVisible(busy)
 
     def _on_cancel_clicked(self) -> None:
-        worker = self._worker
-        if worker is None or worker.isFinished():
+        if not self._slot.busy():
             self.reject()
             return
-        if not retire_worker(worker):
+        if not self._slot.cancel():
             return
-        self._worker = None
-        self._set_busy(False)
         set_status(self._test_status, "已取消评分，可以重新提交。", "hint")
 
     # ------------------------------------------------------------ 关闭保护
     def reject(self) -> None:  # noqa: D401 - Qt 约定
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             QMessageBox.information(self, "请稍候", "评分正在进行，请等待结果后再关闭。")
             return
         super().reject()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt 约定
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             QMessageBox.information(self, "请稍候", "评分正在进行，请等待结果后再关闭。")
             event.ignore()
             return

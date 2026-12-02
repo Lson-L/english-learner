@@ -6,10 +6,10 @@
 
 状态约定：
 - 页面只有一份 `_article`；进入页面时如果当天没有文章会自动生成；
-- 查词与生成共用同一个 `_worker` 槽位，同一时刻只允许一个后台任务；
-- 预取（`_prefetch_worker`）是独立槽位：加载文章后在后台批量查词、只写缓存，
+- 查词与生成共用同一个 `_slot` 槽位，同一时刻只允许一个后台任务；
+- 预取（`_prefetch_slot`）是独立槽位：加载文章后在后台批量查词、只写缓存，
   不阻塞查词与生成；失败静默，切换文章时自动为当前文章重新发起；
-- 补全（`_enrich_worker`）也是独立槽位：加入生词本后，若该词只有预生成简释，
+- 补全（`_enrich_slot`）也是独立槽位：加入生词本后，若该词只有预生成简释，
   在后台按完整查词 prompt 补一次释义（M6.3），完成后原地刷新词条与卡片；
   同样不阻塞阅读，失败静默；
 - “换一篇”先弹窗收集主题（可留空）；弹窗里的「调整难度」继续走原来的
@@ -43,7 +43,7 @@ from ..reading_quiz_dialog import ReadingQuizDialog
 from ..real_text_source_dialog import RealTextSourceDialog
 from ..regenerate_dialog import RegenerateDialog
 from ..widgets import ArticleView, WordPanel, busy_progress_bar
-from ..workers import TaskWorker, retire_worker
+from ..workers import TaskSlot, TaskWorker
 from .common import PageHeader, set_status
 
 logger = logging.getLogger(__name__)
@@ -57,12 +57,13 @@ class ReaderPage(QWidget):
         self._highlights: list[Highlight] = []
         self._pending: tuple[str, int, int, str] | None = None
         self._current_word_id: int | None = None
-        self._worker: TaskWorker | None = None
+        # 查词与生成共用一个槽位；预取 / 补全是各自独立的槽位。
+        self._slot = TaskSlot(on_busy_changed=self._set_busy)
         # 预取是独立线程：加载文章后批量查词写缓存，不能占用查词/生成的槽位。
-        self._prefetch_worker: TaskWorker | None = None
+        self._prefetch_slot = TaskSlot()
         self._prefetched_article_id: int | None = None
         # 后台补全：加入生词本后把预生成简释补成完整查词，串行执行。
-        self._enrich_worker: TaskWorker | None = None
+        self._enrich_slot = TaskSlot()
         self._enrich_queue: list[tuple[int, str]] = []
         # 本次会话里自动生成失败/取消过：切页回来不再自动重发，等用户点“重试生成”。
         self._generation_failed = False
@@ -199,7 +200,7 @@ class ReaderPage(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
 
         self._hide_word_card()
@@ -268,7 +269,7 @@ class ReaderPage(QWidget):
             return
         # 只要上一个预取 worker 还在（包括已跑完、finished 信号尚未处理的情况），
         # 就不新建：等 _on_prefetch_finished 回收后，它会为当前文章补一次。
-        if self._prefetch_worker is not None:
+        if self._prefetch_slot.worker is not None:
             return
         if not self._context.store.load_ui().prefetch_enabled:
             return
@@ -278,14 +279,13 @@ class ReaderPage(QWidget):
         level = self._context.level()
         article_id = article.id
         service = self._context.dictionary_service()
-        worker = TaskWorker(lambda: service.prefetch(content, level=level, article_id=article_id))
         # 预取没有界面状态：失败信号不连接，成功也无需回填界面。
-        worker.finished.connect(self._on_prefetch_finished)
-        self._prefetch_worker = worker
-        worker.start()
+        self._prefetch_slot.start(
+            lambda: service.prefetch(content, level=level, article_id=article_id),
+            on_finished=self._on_prefetch_finished,
+        )
 
     def _on_prefetch_finished(self) -> None:
-        self._prefetch_worker = None
         # 预取期间换了文章（换一篇 / 调整难度）：为当前文章补一次预取。
         if self._article is not None and self._article.id != self._prefetched_article_id:
             self._start_prefetch(self._article)
@@ -306,18 +306,18 @@ class ReaderPage(QWidget):
         self._pump_enrich()
 
     def _pump_enrich(self) -> None:
-        if self._enrich_worker is not None or not self._enrich_queue:
+        if self._enrich_slot.worker is not None or not self._enrich_queue:
             return
         word_id, sentence = self._enrich_queue.pop(0)
         level = self._context.level()
         service = self._context.dictionary_service()
-        worker = TaskWorker(lambda: service.enrich_definition(word_id, sentence, level))
-        worker.succeeded.connect(self._on_enrich_ready)
-        # 补全是增强信息：失败只记日志，卡片与词条保留原来的简释。
-        worker.failed.connect(self._on_enrich_failed)
-        worker.finished.connect(self._on_enrich_finished)
-        self._enrich_worker = worker
-        worker.start()
+        self._enrich_slot.start(
+            lambda: service.enrich_definition(word_id, sentence, level),
+            on_success=self._on_enrich_ready,
+            # 补全是增强信息：失败只记日志，卡片与词条保留原来的简释。
+            on_failure=self._on_enrich_failed,
+            on_finished=self._on_enrich_finished,
+        )
 
     def _on_enrich_ready(self, result: object) -> None:
         if not isinstance(result, Word) or result.id is None:
@@ -333,11 +333,10 @@ class ReaderPage(QWidget):
         logger.info("后台补全释义失败，保留简释：%s", message)
 
     def _on_enrich_finished(self) -> None:
-        self._enrich_worker = None
         self._pump_enrich()
 
     def _start_generation(self, *, regenerate: bool, user_request: str = "") -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
 
         self._hide_word_card()
@@ -373,14 +372,12 @@ class ReaderPage(QWidget):
             set_status(self._status, "正在生成今日文章，请稍候…", "loading")
             task = lambda: service.get_or_create_today(profile)  # noqa: E731
 
-        self._set_busy(True)
-        worker = TaskWorker(task)
-        worker.succeeded.connect(self._on_article_ready)
-        worker.failed.connect(self._on_article_failed)
-        worker.cancelled.connect(self._on_worker_finished)
-        worker.finished.connect(self._on_worker_finished)
-        self._worker = worker
-        worker.start()
+        self._slot.start(
+            task,
+            on_success=self._on_article_ready,
+            on_failure=self._on_article_failed,
+            on_finished=self._on_worker_finished,
+        )
 
     # ------------------------------------------------------------ 真实文章
     def _on_real_source_clicked(self) -> None:
@@ -394,7 +391,7 @@ class ReaderPage(QWidget):
         """用户主动换回 AI 文章：确认后走原「换一篇」生成流程。"""
         if self._article is None or (self._article.source or "") != "real":
             return
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         confirm = QMessageBox.question(
             self,
@@ -417,7 +414,7 @@ class ReaderPage(QWidget):
         """弹窗收集主题（可留空）；选择「调整难度」时转走原来的调级流程。"""
         if self._article is None:
             return
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         self._hide_word_card()
         dialog = RegenerateDialog(parent=self)
@@ -432,7 +429,7 @@ class ReaderPage(QWidget):
         """原来的「调整难度」流程：写阅读感受 → 重新定级并换一篇。"""
         if self._article is None:
             return
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         if self._context.profile() is None:
             set_status(self._status, "请先在「今日」页完成水平测评，再调整难度。", "hint")
@@ -475,7 +472,7 @@ class ReaderPage(QWidget):
         """阅读完成 → 出题 / 查看结果。AI 调用都在弹窗自己的 worker 里。"""
         if self._article is None or self._article.id is None:
             return
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         if self._context.profile() is None:
             set_status(self._status, "请先在「今日」页完成水平测评，再做阅读检测。", "hint")
@@ -548,7 +545,7 @@ class ReaderPage(QWidget):
     def _on_word_selected(self, word: str, start: int, end: int, sentence: str) -> None:
         if self._article is None or self._article.id is None:
             return
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
 
         lemma = normalize_lemma(word)
@@ -575,19 +572,16 @@ class ReaderPage(QWidget):
             f"正在按本句重查 {word} …" if refresh else f"正在查询 {word} …",
             "loading",
         )
-        worker = TaskWorker(
-            lambda: service.lookup(word, sentence, article_id, level, refresh=refresh)
+        self._slot.start(
+            lambda: service.lookup(word, sentence, article_id, level, refresh=refresh),
+            on_success=self._on_lookup_ready,
+            on_failure=self._on_lookup_failed,
+            on_finished=self._on_worker_finished,
         )
-        worker.succeeded.connect(self._on_lookup_ready)
-        worker.failed.connect(self._on_lookup_failed)
-        worker.cancelled.connect(self._on_worker_finished)
-        worker.finished.connect(self._on_worker_finished)
-        self._worker = worker
-        worker.start()
 
     def _on_refresh_requested(self) -> None:
         """用户发现缓存释义与当前语境不符时，按本句重查。"""
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
         if self._pending is None:
             return
@@ -731,17 +725,14 @@ class ReaderPage(QWidget):
         """取消当前查词/生成：旧请求转入后台自行结束，界面立刻可继续操作。"""
         # 取消后这次「换回 AI / 换一篇」没有发生，不能把标记留到后续生成。
         self._real_override_ref = ""
-        worker = self._worker
-        if worker is None or worker.isFinished():
+        if not self._slot.busy():
             self._set_busy(False)
             return
 
         phase = self._busy_phase
-        if not retire_worker(worker):
+        if not self._slot.cancel():
             return
-        self._worker = None
         self._busy_phase = ""
-        self._set_busy(False)
 
         if phase == "lookup":
             self._pending = None
@@ -760,11 +751,9 @@ class ReaderPage(QWidget):
             set_status(self._status, "已取消换一篇，当前文章保留。", "hint")
 
     def _on_worker_finished(self) -> None:
-        self._worker = None
         self._busy_phase = ""
         # 兜底：任务以任何终态结束时都不应留下“待标记 overridden”的旧引用。
         self._real_override_ref = ""
-        self._set_busy(False)
         if self._article is not None:
             self._regenerate_button.setEnabled(True)
 
@@ -779,7 +768,7 @@ class ReaderPage(QWidget):
         """收起卡片，并让进行中的查词结果作废（避免迟到的结果又弹出来）。
 
         查词是最常见的“等不及”场景：用户关掉卡片后应当能立刻双击下一个词。
-        所以这里要把仍在运行的查词任务移出 `_worker` 槽位（`retire_worker`），
+        所以这里要把仍在运行的查词任务移出 `_slot` 槽位（`TaskSlot.cancel`），
         否则 `_on_word_selected` 会因为“槽位被占用”直接返回，直到 AI 返回前
         双击任何单词都没反应。
         """
@@ -789,11 +778,8 @@ class ReaderPage(QWidget):
         self._current_word_id = None
 
         if self._busy_phase == "lookup":
-            worker = self._worker
-            if worker is not None and not worker.isFinished() and retire_worker(worker):
-                self._worker = None
-                self._busy_phase = ""
-                self._set_busy(False)
+            self._slot.cancel()
+            self._busy_phase = ""
 
         if had_pending:
             set_status(self._status, "已收起释义卡。", "hint")
@@ -831,14 +817,13 @@ class ReaderPage(QWidget):
     def shutdown(self, timeout_ms: int = 3000) -> TaskWorker | None:
         """窗口关闭时收尾：请求取消并等待；返回超时后仍在运行的线程。"""
         remaining: TaskWorker | None = None
-        for worker in (self._worker, self._prefetch_worker, self._enrich_worker):
-            # 不能用 isRunning() 判断：start() 后线程可能还没真正跑起来，
-            # 此时 isRunning() 是 False，但线程仍会在稍后执行。
-            if worker is None or worker.isFinished():
+        for slot in (self._slot, self._prefetch_slot, self._enrich_slot):
+            # TaskSlot.shutdown 内部用 isFinished() 判断：start() 后线程可能
+            # 还没真正跑起来，此时 isRunning() 是 False，但稍后仍会执行。
+            worker = slot.shutdown(timeout_ms)
+            if worker is None:
                 continue
-            if worker.stop(timeout_ms):
-                continue
-            if worker is self._prefetch_worker or worker is self._enrich_worker:
+            if slot is self._prefetch_slot or slot is self._enrich_slot:
                 # 预取 / 补全请求自带 35s / 45s 超时，且不承载用户可见结果：
                 # 在这里等它退出，避免返回多个“卡住”的线程而 MainWindow 只等得及一个。
                 worker.wait()

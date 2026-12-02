@@ -350,7 +350,7 @@ def test_stage_one_requires_all_answers(tmp_path: Path) -> None:
 
     dialog._advance_stage()
 
-    assert dialog._worker is None
+    assert dialog._slot.worker is None
     assert "没有作答" in dialog._quiz_status.text()
     assert service.advance_calls == 0
     dialog.close()
@@ -373,7 +373,7 @@ def test_stage_one_submit_generates_stage_two(tmp_path: Path) -> None:
         assert button is not None
         button.setChecked(True)
     dialog._advance_stage()
-    worker = dialog._worker
+    worker = dialog._slot.worker
     assert worker is not None
     assert worker.wait(3000) is True
     get_app().processEvents()
@@ -401,7 +401,7 @@ def test_stage_two_requires_production_text(tmp_path: Path) -> None:
         button.setChecked(True)
     dialog._submit_answers()
 
-    assert dialog._worker is None
+    assert dialog._slot.worker is None
     assert "英译中" in dialog._quiz_status.text()
     assert service.submit_calls == 0
     dialog.close()
@@ -443,7 +443,7 @@ def test_submit_shows_result_and_keeps_outcome(tmp_path: Path) -> None:
     dialog._self_report_combo.setCurrentIndex(2)
 
     dialog._submit_answers()
-    worker = dialog._worker
+    worker = dialog._slot.worker
     assert worker is not None
     assert worker.wait(3000) is True
     get_app().processEvents()
@@ -515,7 +515,7 @@ def test_missing_cache_generates_stage_one_in_background(tmp_path: Path) -> None
     service = StubQuizService(cached=None, generated=make_stage_one_quiz(article))
 
     dialog = ReadingQuizDialog(make_context(db, tmp_path), article, service=service)  # type: ignore[arg-type]
-    worker = dialog._worker
+    worker = dialog._slot.worker
     assert worker is not None
 
     assert worker.wait(3000) is True
@@ -542,12 +542,12 @@ def test_first_detection_asks_self_report_while_ai_generates(tmp_path: Path) -> 
 
     assert dialog._needs_self_report is True
     # 还没打开检测（没有调用 exec），AI 出题已经在后台跑。
-    assert dialog._worker is not None
+    assert dialog._slot.worker is not None
 
     seen: dict[str, object] = {}
 
     def fake_ask() -> str:
-        seen["worker"] = dialog._worker
+        seen["worker"] = dialog._slot.worker
         return "hard"
 
     dialog._ask_self_report = fake_ask  # type: ignore[method-assign]
@@ -555,7 +555,7 @@ def test_first_detection_asks_self_report_while_ai_generates(tmp_path: Path) -> 
     assert seen["worker"] is not None
     assert dialog._initial_self_report == "hard"
 
-    worker = dialog._worker
+    worker = dialog._slot.worker
     assert worker is not None
     assert worker.wait(3000) is True
     get_app().processEvents()
@@ -578,7 +578,7 @@ def test_exec_runs_self_report_popup_and_opens_ready_quiz(tmp_path: Path) -> Non
     dialog = ReadingQuizDialog(make_context(db, tmp_path), article, service=service)  # type: ignore[arg-type]
 
     def fake_ask() -> str:
-        worker = dialog._worker
+        worker = dialog._slot.worker
         assert worker is not None
         assert worker.wait(3000) is True
         get_app().processEvents()  # 自评期间出题线程已经跑完
@@ -607,7 +607,7 @@ def test_cancelling_self_report_abandons_generation(tmp_path: Path) -> None:
     dialog._ask_self_report = lambda: ""  # type: ignore[method-assign]
 
     assert dialog._prepare_self_report() is False
-    assert dialog._worker is None
+    assert dialog._slot.worker is None
     assert dialog.result_quiz is None
     dialog.close()
     db.close()
@@ -707,7 +707,7 @@ def test_submit_passes_unknown_note_to_service(tmp_path: Path) -> None:
         edit.setPlainText("小习惯会不断累积。")
 
     dialog._submit_answers()
-    worker = dialog._worker
+    worker = dialog._slot.worker
     assert worker is not None
     assert worker.wait(3000) is True
     get_app().processEvents()

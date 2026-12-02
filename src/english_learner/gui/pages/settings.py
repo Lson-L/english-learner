@@ -50,7 +50,7 @@ from ..app_restart import restart_application
 from ..fonts import ENGLISH_FONT_CHOICES, get_english_font
 from ..log_viewer_dialog import LogViewerDialog
 from ..widgets import busy_progress_bar
-from ..workers import TaskWorker, retire_worker
+from ..workers import TaskSlot, TaskWorker
 from .common import Card, PageHeader, set_status
 
 logger = logging.getLogger(__name__)
@@ -88,7 +88,11 @@ class SettingsPage(QWidget):
         self._real_text = store.load_real_text()
         self._profiles: AIProfiles = store.load_profiles()
         self._loading_profiles = False
-        self._worker: TaskWorker | None = None
+        # 测试连接 / 数据导出共用一个后台槽位；两者的忙碌界面不同，
+        # 所以由各自的 on_finished 回调恢复按钮，而不是统一的 busy 回调。
+        self._slot = TaskSlot()
+        # 当前槽位里的任务类型（test / export），取消时据此避免误操作。
+        self._active_job = ""
 
         # 卡片较多，小窗口下放进滚动区，避免内容被挤压或截断。
         outer = QVBoxLayout(self)
@@ -738,17 +742,15 @@ class SettingsPage(QWidget):
         self._key_value.setText(self._config.masked_key())
 
     def _on_test_clicked(self) -> None:
-        worker = self._worker
-        if worker is not None and worker.isRunning():
-            if retire_worker(worker):
-                self._worker = None
-                self._on_test_finished()
+        if self._slot.busy():
+            # 只在跑连接测试时把按钮当作“取消测试”；导出进行中不误取消。
+            if self._active_job == "test" and self._slot.cancel():
                 set_status(self._status, "已取消连接测试。", "hint")
             return
         self._test_connection()
 
     def _test_connection(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             return
 
         # 保持按钮可点：测试中再点一次用于取消。
@@ -759,13 +761,13 @@ class SettingsPage(QWidget):
 
         config = self._config
         recorder = self._context.ai_call_repo if self._context is not None else None
-        worker = TaskWorker(lambda: AIClient(config, recorder=recorder).test_connection())
-        worker.succeeded.connect(self._on_test_succeeded)
-        worker.failed.connect(self._on_test_failed)
-        worker.cancelled.connect(self._on_test_finished)
-        worker.finished.connect(self._on_test_finished)
-        self._worker = worker
-        worker.start()
+        self._active_job = "test"
+        self._slot.start(
+            lambda: AIClient(config, recorder=recorder).test_connection(),
+            on_success=self._on_test_succeeded,
+            on_failure=self._on_test_failed,
+            on_finished=self._on_test_finished,
+        )
 
     def _on_test_succeeded(self, result: object) -> None:
         if isinstance(result, ConnectionResult):
@@ -781,10 +783,10 @@ class SettingsPage(QWidget):
         set_status(self._status, message, "error")
 
     def _on_test_finished(self) -> None:
+        self._active_job = ""
         self._test_button.setEnabled(True)
         self._test_button.setText("测试连接")
         self._test_progress.setVisible(False)
-        self._worker = None
 
     # -------------------------------------------------------------- 数据导出
     def _export_json(self) -> None:
@@ -814,19 +816,19 @@ class SettingsPage(QWidget):
         self._run_export(lambda: service.export_csv(target), "正在导出 CSV…")
 
     def _run_export(self, task: Callable[[], object], loading_text: str) -> None:
-        if self._worker is not None and self._worker.isRunning():
+        if self._slot.busy():
             set_status(self._export_status, "已有后台任务在进行，请稍后再试。", "hint")
             return
 
         self._set_export_busy(True)
         set_status(self._export_status, loading_text, "loading")
-        worker = TaskWorker(task)
-        worker.succeeded.connect(self._on_export_succeeded)
-        worker.failed.connect(self._on_export_failed)
-        worker.cancelled.connect(self._on_export_cancelled)
-        worker.finished.connect(self._on_export_finished)
-        self._worker = worker
-        worker.start()
+        self._active_job = "export"
+        self._slot.start(
+            task,
+            on_success=self._on_export_succeeded,
+            on_failure=self._on_export_failed,
+            on_finished=self._on_export_finished,
+        )
 
     def _on_export_succeeded(self, result: object) -> None:
         if not isinstance(result, ExportResult) or not result.files:
@@ -846,8 +848,8 @@ class SettingsPage(QWidget):
         set_status(self._export_status, "导出已取消。", "hint")
 
     def _on_export_finished(self) -> None:
+        self._active_job = ""
         self._set_export_busy(False)
-        self._worker = None
 
     def _set_export_busy(self, busy: bool) -> None:
         if self._context is None:
@@ -857,13 +859,8 @@ class SettingsPage(QWidget):
 
     # ------------------------------------------------------------------ 关闭
     def shutdown(self, timeout_ms: int = 3000) -> TaskWorker | None:
-        """窗口关闭时收尾：测试连接 / 导出都共用 `_worker`。"""
-        worker = self._worker
-        if worker is None or worker.isFinished():
-            return None
-        if worker.stop(timeout_ms):
-            return None
-        return worker
+        """窗口关闭时收尾：测试连接 / 导出都共用同一个后台槽位。"""
+        return self._slot.shutdown(timeout_ms)
 
     def _open_config_dir(self) -> None:
         directory = self._store.path.parent
