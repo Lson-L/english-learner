@@ -319,7 +319,6 @@ class AppContext:
             self.stats_repo,
             self.quiz_repo,
             self.weekly_review_repo,
-            self.ai_call_repo,
             self.writing_attempt_repo,
         )
 

@@ -51,7 +51,7 @@ src/english_learner/
 │   ├── readability.py          本地可读性指标：生词比例 / 句长 / 目标词覆盖（M5.3，纯函数）
 │   ├── back_translation.py     回译：切句 / 抽句 / 译文与批改解析（M5.4，纯函数）
 │   ├── back_translation_service.py 回译出题缓存 + 批量批改（M5.4，两次 AI 调用）
-│   ├── metrics_service.py      学习效果度量：通过率 / 回炉率 / 计划完成 / 重试 / 趋势（M5.5，纯本地）
+│   ├── metrics_service.py      学习效果度量：通过率 / 回炉率 / 正确率 / 答对率 / 计划完成 / 趋势（M5.5，纯本地）
 │   ├── quiz_insights.py        检测错因 / 技能 / 难度 / 不知道比例（M8，复用 quiz_calibration）
 │   ├── stats_overview.py       统计页聚合：热力图 / 累计曲线 / 每日活动 / 词档 / 检测趋势 / 复习负载 / 真实文章 / 成就（纯本地）
 │   ├── export_service.py       JSON / CSV 数据导出（十二张表，含 AI 调用记录与回译）
@@ -62,7 +62,7 @@ src/english_learner/
     ├── fonts.py                内置字体注册 + 全局英文字体（默认 Lexend，可选 Literata/Georgia/Inter）
     ├── theme.py                全局 QSS（含阅读器/释义卡/测评短文样式）
     ├── splash.py               启动遮罩：重依赖导入期间给反馈（只依赖 PySide6 与 theme）
-    ├── workers.py              TaskWorker(QThread)：AI 调用必须走这里；支持协作式取消
+    ├── workers.py              TaskWorker(QThread) + TaskSlot（单任务槽位）：AI 调用必须走这里；支持协作式取消
     ├── app_restart.py          重启应用（导入数据库后立即生效；开发环境用 -m，打包后拉起 exe）
     ├── onboarding.py           3 步配置向导
     ├── assessment_dialog.py     摸底测评弹窗（答题 → 评分 → 结果/手动选级）
@@ -125,7 +125,7 @@ tests/（共 678 个用例，全部 mock AI、无网络）
 ├── test_english_learner_vocabulary_page.py 生词本筛选/搜索/排序/编辑/批量删除/脏检查/求助记录回显
 ├── test_english_learner_secret_store.py   DPAPI 往返/明文兼容/损坏密文
 ├── test_english_learner_export.py        JSON 快照/CSV 分表/空库/原子写入
-├── test_english_learner_workers.py       TaskWorker 成功/失败/取消/关闭等待
+├── test_english_learner_workers.py       TaskWorker 成功/失败/取消/关闭等待 + TaskSlot 槽位
 ├── test_english_learner_settings_export.py 设置页导出入口与状态提示
 ├── test_english_learner_fonts.py         字体文件/字体链/Qt 注册/偏好读写/设置页切换
 ├── test_english_learner_window_state.py  窗口几何快照读写/损坏兜底/关闭保存与重启恢复
@@ -143,16 +143,20 @@ tests/（共 678 个用例，全部 mock AI、无网络）
 ### 6.2 线程模型
 
 - `services/*` 全是同步阻塞代码，**禁止**在 UI 线程调用；
-- 所有调用包进 `gui.workers.TaskWorker`，通过 `succeeded(object)` /
-  `failed(str)` / `cancelled()` 回主线程；
-- 调用方必须持有 worker 引用（`self._worker`），否则 QThread 被 GC 会丢信号；
+- 页面 / 弹窗统一用 `gui.workers.TaskSlot` 管后台任务：`start(task, on_success=,
+  on_failure=, on_finished=)` 内部创建并持有 `TaskWorker`，忙碌时直接返回 False；
+  `on_busy_changed` 自动配对 True/False（取消也会补一次），调用方不再手写
+  “启动前设忙、取消/结束时设闲”的三处样板；
+- 底层 `TaskWorker` 通过 `succeeded(object)` / `failed(str)` / `cancelled()`
+  回主线程；`TaskSlot` 把 `cancelled` + `finished` 合并成一次 `on_finished`，
+  并用 sender 比对挡掉被放弃旧 worker 的迟到信号；
 - M3 起 `cancel()` 是协作式取消：任务返回后若已取消就丢弃结果；
   长循环可调用 `workers.is_cancellation_requested()`；HTTP 请求本身无法中断，
   靠超时兜底（业务调用 `BUSINESS_TIMEOUT`：连接 10s / 读 300s，连接测试 30s），
   关闭窗口时页面 `shutdown()` 先等 3 秒，主窗口再兜底等待。
-- 用户点「取消」时调 `workers.retire_worker(worker)`：把 worker 移出 UI 槽位、
-  断开所有结果信号，并放进全局 orphan 列表；界面立刻恢复可操作，旧线程继续
-  跑到请求返回后由 `wait_for_orphans()` 在退出时统一等待。
+- 用户点「取消」时调 `TaskSlot.cancel()`（内部走 `workers.retire_worker`）：
+  把 worker 移出 UI 槽位、断开所有结果信号，并放进全局 orphan 列表；界面立刻
+  恢复可操作，旧线程继续跑到请求返回后由 `wait_for_orphans()` 在退出时统一等待。
 
 ### 6.3 配置向导状态机与多套 AI 配置
 
@@ -376,10 +380,10 @@ tests/（共 678 个用例，全部 mock AI、无网络）
   新增的 `list_all*` 方法不要写业务判断。UI 侧 JSON 选文件、CSV 选目录后
   自动建 `daily-english-export-<时间戳>/` 子目录，避免覆盖旧导出。
 - **取消的边界**：`cancelled` 信号不是“立刻停止”，只是“结果作废”。
-  页面统一把 `cancelled` 接到自己的 `_on_worker_finished`，清理 busy 状态；
-  不要在 `cancel()` 之后假设线程已经结束。界面层的「取消」按钮统一走
-  `workers.retire_worker()`，不要只调 `worker.cancel()` 后继续等信号，
-  否则用户仍要等到 HTTP 超时。
+  `TaskSlot` 会把 `cancelled` + `finished` 合并成一次 `on_finished` 并自动
+  复位忙状态；不要在 `cancel()` 之后假设线程已经结束。界面层的「取消」按钮
+  统一走 `TaskSlot.cancel()`（内部 `retire_worker()`），不要只调
+  `worker.cancel()` 后继续等信号，否则用户仍要等到 HTTP 超时。
 - **页面关闭协议**：任何持有 worker 的页面实现
   `shutdown(timeout_ms=3000) -> TaskWorker | None`；返回仍存活的 worker 表示
   超时。`MainWindow._stop_worker_threads()` 收集这些返回值并最终 `wait()`，
@@ -840,26 +844,32 @@ tests/（共 678 个用例，全部 mock AI、无网络）
 
 - **分层**：口径与计算全在 `services/metrics_service.py`（只读、无 AI）；
   仓库只提供聚合 SQL，界面只做格式化。改口径先改服务与 `AI_TASKS.md` 6.1，
-  不要把判定散落到设置页；
+  不要把判定散落到统计页；
 - **首次通过率**：`ROW_NUMBER() OVER (PARTITION BY word_id ORDER BY
   reviewed_at, id)` 取每词第一条，再按首次复习日期过滤窗口；同一秒多条记录
   用 id 兜底。不要用 `MIN(reviewed_at)` 关联，时间相同会重复计数；
 - **回炉率**：`COUNT(DISTINCT CASE WHEN rating IN (1,2) THEN word_id END)`，
   分母是窗口内复习过的词数，按词去重，不按次数；
+- **复习正确率**：`ReviewRepo.accuracy_stats` 直接对 `review_logs` 按次数
+  统计 `rating >= 3` 的占比，不再按词去重；与上面两个“按词”指标互补；
+- **检测答对率**：与趋势共用 `build()` 里的一次
+  `list_completed_by_completion_between` 查询，聚合非练习检测的
+  `Σscore / Σtotal`，练习模式与 `total <= 0` 不计入；
 - **计划完成率**：只看紧邻上周的 `weekly_reviews`，本周行为由
   `daily_stats / reading_quizzes / writing_attempts` 判定；focus 是自由文本，
   用固定关键词表映射（阅读 / 复习 / 生词 / 检测 / 写作），无法映射的条目不进
   分母，避免把“练习听力”这类本产品不做的条目算成失败；全部无法映射时返回
   `None`，不要返回 `planned=0` 的对象；
-- **重试率**：`ai_calls` 每次 HTTP 尝试一行，`attempt > 1` 为重试；文章按精确
-  任务 `每日文章`，检测按前缀 `阅读检测`（含第一轮 / 第二轮 / 审核 / 讲评 / 盲评）；
+- **重试率不在本卡**：`ai_calls` 的重试统计（`attempt > 1`）属于调用链路
+  健康度，展示在 `gui/ai_usage_dialog.py` 的汇总行，不再进入
+  `MetricsSnapshot`；
 - **趋势**：非练习检测按文章等级分组，窗口与排序都按 `completed_at`
   （跨天提交算完成日），最近 3 次与更早 3 次不重叠；样本 < 4 次不判断方向，
   差值严格大于 ±3 个百分点才判 ↑ / ↓，等于边界算持平，避免小样本抖动；
 - **窗口上下界**：所有聚合 SQL 都同时带 `>= 起始日` 与 `<= 今天`，
   未来时间戳（系统时钟异常 / 手工写库）不进入“近 30 天”；
-- **展示**：设置页卡片在构造与 `on_activated` 时刷新；计算异常只写日志并显示
-  “—”，不影响设置页其他功能。
+- **展示**：统计页卡片在构造与 `on_activated` 时刷新；计算异常只写日志并显示
+  “—”，不影响统计页其他功能。
 
 ### 6.31 M3.18：复习卡片自动编排（看词 / 拼写 / 双阶段）
 

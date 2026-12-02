@@ -263,6 +263,32 @@ class ReviewRepo(_BaseRepo):
             return 0, 0
         return int(row["total"]), int(row["weak"])
 
+    def accuracy_stats(
+        self,
+        start_day: str,
+        end_day: str,
+        *,
+        pass_rating: int = 3,
+    ) -> tuple[int, int]:
+        """窗口内的复习正确率：`(复习次数, 评分 >= pass_rating 的次数)`。
+
+        与首次通过 / 回炉率不同，这里**按次数**统计（同一个词复习多次会
+        各算一次），用于观察成熟词的整体保持水平。上下界都生效，未来记录
+        不进入统计。
+        """
+        row = self._db.query_one(
+            """
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN rating >= ? THEN 1 ELSE 0 END), 0) AS passed
+            FROM review_logs
+            WHERE substr(reviewed_at, 1, 10) BETWEEN ? AND ?
+            """,
+            (int(pass_rating), start_day, end_day),
+        )
+        if row is None:
+            return 0, 0
+        return int(row["total"]), int(row["passed"])
+
     def list_forgotten_words(
         self,
         *,

@@ -2,7 +2,7 @@
 
 设计：
 - **只读现有数据**：`review_logs / daily_stats / reading_quizzes /
-  weekly_reviews / ai_calls / writing_attempts`，不建表、不新增 AI 调用；
+  weekly_reviews / writing_attempts`，不建表、不新增 AI 调用；
 - **口径固定在本文与 `AI_TASKS.md`**，避免以后统计漂移；
 - **不用“AI 自评质量”当指标**：所有数字都能从本地记录复算；
 - 数据不足时返回 `None`（界面显示 “—”），而不是用 0 误导。
@@ -13,12 +13,16 @@
   的比例；每词只看第一次记录；
 - 词回炉率：窗口内复习过的词中，至少有一次评分 <= 2（忘记 / 模糊）的比例，
   按词去重；
+- 复习正确率：窗口内每条复习记录中评分 >= 3 的次数占比；按次数统计，
+  同一个词复习多次各算一次；
+- 检测答对率：窗口内完成的非练习检测，答对题数 / 总题数；
 - 计划完成率：仅看“上周复盘”的 `focus`，本周能找到对应学习行为的条目 /
   能映射到行为的条目；无法映射的条目不进分母；
-- 文章 / 检测重试率：`ai_calls` 中 `attempt > 1` 的行数 / 该任务全部尝试数；
-  文章按任务 `每日文章`，检测按前缀 `阅读检测`；
 - 同等级得分趋势：窗口内完成的非练习检测按文章等级分组；最近 3 次平均分 −
   更早 3 次平均分（百分点），差值在 ±3 内视为持平。
+
+AI 调用重试率不属于学习效果，统计与展示放在 `gui/ai_usage_dialog.py`
+（`ai_calls.attempt > 1` 为一次重试）。
 
 Java 对照：≈ 一个只读的 `MetricsQueryService`，组合多个 Mapper 的聚合 SQL；
 它不写库、不调外部服务，可以在 UI 线程直接执行。
@@ -31,9 +35,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from ..models.entities import CEFR_LEVELS, normalize_cefr_level, today_str
+from ..models.entities import (
+    CEFR_LEVELS,
+    ReadingQuiz,
+    normalize_cefr_level,
+    today_str,
+)
 from ..storage.repositories import (
-    AICallRepo,
     QuizRepo,
     ReviewRepo,
     StatsRepo,
@@ -53,9 +61,6 @@ WEAK_RATINGS: tuple[int, ...] = (RATING_FORGOT, RATING_VAGUE)
 TREND_SAMPLE = 3
 # 得分差在 ±3 个百分点内视为持平，避免小样本抖动被读成趋势。
 TREND_FLAT_POINTS = 3.0
-
-ARTICLE_TASK = "每日文章"
-QUIZ_TASK_PREFIX = "阅读检测"
 
 # focus 条目 → 本周可观测的学习行为（任一行为发生即视为完成）。
 # 按子串匹配，中英文都支持；无法映射的条目（如听力 / 口语）不进入分母。
@@ -80,19 +85,6 @@ class RateMetric:
     @property
     def rate(self) -> float | None:
         return self.hit / self.total if self.total else None
-
-
-@dataclass(frozen=True)
-class RetryMetric:
-    """某类任务的重试情况：重试率 = 重试尝试 / 全部尝试。"""
-
-    attempts: int = 0
-    retries: int = 0
-    failures: int = 0
-
-    @property
-    def rate(self) -> float | None:
-        return self.retries / self.attempts if self.attempts else None
 
 
 @dataclass(frozen=True)
@@ -166,9 +158,9 @@ class MetricsSnapshot:
     window_end: str = ""
     first_pass: RateMetric = RateMetric()
     relearn: RateMetric = RateMetric()
+    review_accuracy: RateMetric = RateMetric()
+    quiz_accuracy: RateMetric = RateMetric()
     plan: PlanCompletion | None = None
-    article_retry: RetryMetric = RetryMetric()
-    quiz_retry: RetryMetric = RetryMetric()
     quiz_trends: tuple[QuizTrend, ...] = ()
 
     @property
@@ -176,9 +168,9 @@ class MetricsSnapshot:
         return bool(
             self.first_pass.total
             or self.relearn.total
+            or self.review_accuracy.total
+            or self.quiz_accuracy.total
             or (self.plan is not None and self.plan.planned > 0)
-            or self.article_retry.attempts
-            or self.quiz_retry.attempts
             or self.quiz_trends
         )
 
@@ -204,7 +196,6 @@ class MetricsService:
         stats_repo: StatsRepo,
         quiz_repo: QuizRepo,
         weekly_repo: WeeklyReviewRepo,
-        ai_call_repo: AICallRepo,
         writing_repo: WritingAttemptRepo | None = None,
         today: Callable[[], str] = today_str,
     ) -> None:
@@ -212,7 +203,6 @@ class MetricsService:
         self._stats = stats_repo
         self._quizzes = quiz_repo
         self._weekly = weekly_repo
-        self._ai_calls = ai_call_repo
         self._writing = writing_repo
         self._today = today
 
@@ -234,8 +224,11 @@ class MetricsService:
         relearn_total, relearn_hit = self._reviews.relearn_stats(
             start, end, weak_ratings=WEAK_RATINGS
         )
-        article = self._ai_calls.attempt_stats(since=start, until=end, task=ARTICLE_TASK)
-        quiz = self._ai_calls.attempt_stats(since=start, until=end, task_prefix=QUIZ_TASK_PREFIX)
+        review_total, review_passed = self._reviews.accuracy_stats(
+            start, end, pass_rating=PASS_RATING
+        )
+        quizzes = self._quizzes.list_completed_by_completion_between(start, end)
+        quiz_total, quiz_correct = self._quiz_accuracy(quizzes)
 
         return MetricsSnapshot(
             window_days=days,
@@ -243,10 +236,10 @@ class MetricsService:
             window_end=end,
             first_pass=RateMetric(total=first_total, hit=first_passed),
             relearn=RateMetric(total=relearn_total, hit=relearn_hit),
+            review_accuracy=RateMetric(total=review_total, hit=review_passed),
+            quiz_accuracy=RateMetric(total=quiz_total, hit=quiz_correct),
             plan=self._plan_completion(day),
-            article_retry=self._retry_metric(article),
-            quiz_retry=self._retry_metric(quiz),
-            quiz_trends=self._quiz_trends(start, end),
+            quiz_trends=self._quiz_trends(quizzes),
         )
 
     # ------------------------------------------------------------------ 内部
@@ -257,9 +250,16 @@ class MetricsService:
             return date.today()
 
     @staticmethod
-    def _retry_metric(stats: tuple[int, int, int]) -> RetryMetric:
-        firsts, retries, failures = stats
-        return RetryMetric(attempts=firsts + retries, retries=retries, failures=failures)
+    def _quiz_accuracy(quizzes: list[ReadingQuiz]) -> tuple[int, int]:
+        """非练习检测的 `(总题数, 答对题数)`；练习模式与空题检测不计入。"""
+        total = 0
+        correct = 0
+        for quiz in quizzes:
+            if quiz.practice_mode or quiz.total <= 0:
+                continue
+            total += int(quiz.total)
+            correct += int(quiz.score)
+        return total, correct
 
     def _plan_completion(self, day: date) -> PlanCompletion | None:
         """只跟踪“上周复盘”的 focus；更早的计划不再计算，避免陈旧数据误导。"""
@@ -304,14 +304,15 @@ class MetricsService:
             ),
         }
 
-    def _quiz_trends(self, start_day: str, end_day: str) -> tuple[QuizTrend, ...]:
+    def _quiz_trends(self, quizzes: list[ReadingQuiz]) -> tuple[QuizTrend, ...]:
         """窗口内完成的非练习检测，按文章等级分组后计算趋势。
 
         窗口与排序都用**完成时间**：跨天提交算在完成那一天，不会因为
-        `article_date` 在窗口外或排序错位而漏算。
+        `article_date` 在窗口外或排序错位而漏算。检测列表由 `build()`
+        统一查询一次，答对率与趋势共用，避免重复扫库。
         """
         grouped: dict[str, list[QuizPoint]] = {}
-        for quiz in self._quizzes.list_completed_by_completion_between(start_day, end_day):
+        for quiz in quizzes:
             if quiz.practice_mode or quiz.total <= 0:
                 continue
             level = normalize_cefr_level(quiz.level, quiz.level or "?")
@@ -346,18 +347,15 @@ class MetricsService:
 
 
 __all__ = [
-    "ARTICLE_TASK",
     "DEFAULT_WINDOW_DAYS",
     "MetricsService",
     "MetricsSnapshot",
     "PASS_RATING",
     "PLAN_KEYWORD_GROUPS",
     "PlanCompletion",
-    "QUIZ_TASK_PREFIX",
     "QuizPoint",
     "QuizTrend",
     "RateMetric",
-    "RetryMetric",
     "TREND_FLAT_POINTS",
     "TREND_SAMPLE",
     "WEAK_RATINGS",

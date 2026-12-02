@@ -102,6 +102,25 @@ def test_usage_dialog_summary_and_filters(tmp_path: Path) -> None:
     db.close()
 
 
+def test_usage_dialog_reports_retry_rates_by_task(tmp_path: Path) -> None:
+    """重试率从学习效果卡迁到调用记录弹窗：文章精确匹配、检测前缀匹配。"""
+    get_app()
+    db = Database(tmp_path / "data.db")
+    db.ai_calls.insert(AICall(called_at=now_iso(), task="每日文章", attempt=1, ok=True))
+    db.ai_calls.insert(AICall(called_at=now_iso(), task="每日文章", attempt=2, ok=True))
+    db.ai_calls.insert(AICall(called_at=now_iso(), task="阅读检测·讲评", attempt=1, ok=True))
+    db.ai_calls.insert(AICall(called_at=now_iso(), task="查词", attempt=2, ok=True))
+
+    dialog = AIUsageDialog(db.ai_calls)
+    note = dialog._summary_note.text()
+
+    assert "文章重试 1/2 · 50%" in note
+    assert "检测重试 0/1 · 0%" in note
+
+    dialog.close()
+    db.close()
+
+
 def test_usage_dialog_clear_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     get_app()
     db = Database(tmp_path / "data.db")

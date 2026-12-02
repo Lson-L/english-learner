@@ -276,8 +276,8 @@
 ## 6. M5.5 效果度量看板（1 天，0 新增调用）✅ 2026-11-20
 
 - 新建 `services/metrics_service.py`（纯本地）：
-  生词首次通过率（首次 `rating >= 3`）、词回炉率、计划完成率、
-  文章 / 检测重试率、同等级检测得分趋势；
+  生词首次通过率（首次 `rating >= 3`）、词回炉率、复习正确率、
+  检测答对率、计划完成率、同等级检测得分趋势；
 - 展示位置：设置页「学习效果（近 30 天）」卡片；
 - 数据源：`review_logs` / `daily_stats` / `ai_calls` / `weekly_reviews` /
   `reading_quizzes` / `writing_attempts`；
@@ -289,15 +289,16 @@
 
 ### 6.1 统计口径（固定，后续不得静默修改）
 
-窗口默认 **近 30 天（含今天）**，展示在设置页；`window_days` 可传参，
+窗口默认 **近 30 天（含今天）**，展示在统计页；`window_days` 可传参，
 界面暂不提供切换。
 
 | 指标 | 口径 |
 |---|---|
 | 生词首次通过率 | 窗口内发生“首次复习”的词中，首次评分 >= 3 的比例 |
 | 词回炉率 | 窗口内复习过的词中，至少一次评分 <= 2（忘记 / 模糊）的比例 |
+| 复习正确率 | 窗口内每条复习记录中评分 >= 3 的次数占比（按次数，不按词） |
+| 检测答对率 | 窗口内完成的非练习检测，答对题数 / 总题数 |
 | 计划完成率 | 上周复盘 `focus` 中，本周能找到对应行为的条目 / 可映射条目 |
-| 文章 / 检测重试率 | `ai_calls` 中 `attempt > 1` 的行数 / 该任务全部尝试数 |
 | 同等级得分趋势 | 非练习检测按文章等级分组，最近 3 次均值 − 更早 3 次均值 |
 
 补充规则：
@@ -312,8 +313,10 @@
   写作/回译→已批改 `writing_attempts`；听力 / 口语等本产品不提供的条目
   无法映射，**不进分母**；没有上周计划或没有可映射条目时显示 “—”。
   跨天提交（周日文章、周一凌晨提交）算在完成的那一天；
-- 重试率按任务统计：文章 `task = "每日文章"`，检测 `task LIKE "阅读检测%"`；
-  重试尝试数 / 全部尝试数（≤100%），窗口内无请求显示 “—”；
+- 复习正确率按 `review_logs` 次数统计，与首次通过 / 回炉率的“按词”口径区分；
+- 检测答对率与趋势共用同一次按完成日期的窗口查询，排除 `practice_mode`；
+- AI 调用重试率不属于学习效果，已移到「AI 调用记录」弹窗：文章
+  `task = "每日文章"`，检测 `task LIKE "阅读检测%"`，`attempt > 1` 为重试；
 - 趋势按**文章等级**（`reading_quizzes.level`）分组，排除 `practice_mode`；
   窗口与排序都按 `completed_at`，文章日期在窗口外但完成日期在窗口内也算；
   “最近 3 次”与“更早 3 次”不重叠，少于 4 次不判断趋势；差值在 ±3 个百分点
@@ -323,14 +326,15 @@
 **交付（2026-11-20）**：
 
 - `services/metrics_service.py`：`MetricsService.build()` + 冻结 DTO
-  （`MetricsSnapshot / RateMetric / RetryMetric / PlanCompletion /
-  QuizPoint / QuizTrend`），空数据返回 `None` 而不是 0；
-- 仓库新增只读聚合：`ReviewRepo.first_review_stats / relearn_stats`
-  （`ROW_NUMBER() OVER` 取每词第一条）、`AICallRepo.attempt_stats`
-  （首次 / 重试 / 失败）、`QuizRepo.count_completed_between`、
-  `WritingAttemptRepo.count_graded_between`；
-- `AppContext.metrics_service()` 组装；设置页新增「学习效果（近 30 天）」卡片，
+  （`MetricsSnapshot / RateMetric / PlanCompletion / QuizPoint / QuizTrend`），
+  空数据返回 `None` 而不是 0；
+- 仓库新增只读聚合：`ReviewRepo.first_review_stats / relearn_stats /
+  accuracy_stats`（`ROW_NUMBER() OVER` 取每词第一条）、
+  `QuizRepo.count_completed_between`、`WritingAttemptRepo.count_graded_between`；
+- `AppContext.metrics_service()` 组装；统计页「学习效果（近 30 天）」卡片，
   进入页面与切回时刷新，展示 5 个指标与按等级分组的得分趋势；
+- 2026-12-02 调整：文章 / 检测重试率从学习效果卡移到「AI 调用记录」弹窗
+  （`AICallRepo.attempt_stats`），空位改为复习正确率与检测答对率；
 - 测试：472 passed（新增 18 条：空库 / 窗口可配 / 首次通过只看窗口内首次 /
   同秒按 id 取首条 / 未来记录排除 / 关键词映射 / 上周计划 + 本周行为 /
   无上周计划 / 全部不可映射返回 None / 跨周完成计入本周 / 写作行为 /

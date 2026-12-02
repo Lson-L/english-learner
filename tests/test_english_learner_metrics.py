@@ -1,4 +1,4 @@
-"""M5.5 学习效果度量：首次通过率 / 回炉率 / 计划完成率 / 重试率 / 得分趋势。
+"""M5.5 学习效果度量：首次通过率 / 回炉率 / 复习正确率 / 检测答对率 / 计划完成率 / 得分趋势。
 
 全部用例只读本地 SQLite，不构造 AI 客户端、不发网络请求。
 """
@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from english_learner.models.entities import (
-    AICall,
     Article,
     QuizQuestion,
     ReadingQuiz,
@@ -44,7 +43,6 @@ def make_service(db: Database) -> MetricsService:
         db.stats,
         db.quizzes,
         db.weekly_reviews,
-        db.ai_calls,
         db.writing_attempts,
         today=lambda: ON.isoformat(),
     )
@@ -137,9 +135,9 @@ def test_empty_database_returns_neutral_snapshot(db: Database) -> None:
     assert snapshot.window_end == "2026-11-19"
     assert snapshot.first_pass.rate is None
     assert snapshot.relearn.rate is None
+    assert snapshot.review_accuracy.rate is None
+    assert snapshot.quiz_accuracy.rate is None
     assert snapshot.plan is None
-    assert snapshot.article_retry.rate is None
-    assert snapshot.quiz_retry.rate is None
     assert snapshot.quiz_trends == ()
     assert snapshot.has_data is False
 
@@ -205,13 +203,12 @@ def test_future_records_are_excluded_from_window(db: Database) -> None:
     """系统时钟异常 / 手工写入的未来记录不能进入“近 N 天”。"""
     word = seed_word(db, "future")
     log_review(db, word, 4, "2026-11-25T20:00:00")  # 今天之后
-    db.ai_calls.insert(AICall(called_at="2026-11-25T10:00:00", task="每日文章", attempt=2, ok=True))
 
     snapshot = make_service(db).build(on=ON)
 
     assert snapshot.first_pass.total == 0
     assert snapshot.relearn.total == 0
-    assert snapshot.article_retry.attempts == 0
+    assert snapshot.review_accuracy.total == 0
 
 
 # ---------------------------------------------------------------- 计划完成率
@@ -365,31 +362,53 @@ def test_plan_completion_can_use_writing_activity(db: Database) -> None:
     assert plan.rate == pytest.approx(1.0)
 
 
-# ---------------------------------------------------------------- 重试率
-def test_retry_metrics_are_split_by_article_and_quiz_tasks(db: Database) -> None:
-    db.ai_calls.insert(AICall(called_at="2026-11-18T10:00:00", task="每日文章", attempt=1, ok=True))
-    db.ai_calls.insert(AICall(called_at="2026-11-18T10:00:05", task="每日文章", attempt=2, ok=True))
-    db.ai_calls.insert(
-        AICall(called_at="2026-11-18T11:00:00", task="阅读检测·讲评", attempt=1, ok=False)
-    )
-    db.ai_calls.insert(
-        AICall(called_at="2026-11-18T11:00:05", task="阅读检测·讲评", attempt=2, ok=True)
-    )
-    # 其他任务与窗口外的调用都不参与。
-    db.ai_calls.insert(AICall(called_at="2026-11-18T12:00:00", task="查词", attempt=1, ok=True))
-    db.ai_calls.insert(AICall(called_at="2026-09-01T12:00:00", task="每日文章", attempt=2, ok=True))
+# ------------------------------------------------------------ 复习正确率
+def test_review_accuracy_counts_each_review_not_each_word(db: Database) -> None:
+    word = seed_word(db, "repeat")
+    # 同一个词复习 3 次：4 / 2 / 3 -> 3 次里 2 次通过。
+    log_review(db, word, 4, "2026-11-10T20:00:00")
+    log_review(db, word, 2, "2026-11-15T20:00:00")
+    log_review(db, word, 3, "2026-11-18T20:00:00")
+    # 窗口外与未来记录都不参与。
+    log_review(db, word, 1, "2026-10-01T20:00:00")
+    log_review(db, word, 1, "2026-11-25T20:00:00")
 
     snapshot = make_service(db).build(on=ON)
 
-    assert snapshot.article_retry.attempts == 2
-    assert snapshot.article_retry.retries == 1
-    assert snapshot.article_retry.failures == 0
-    assert snapshot.article_retry.rate == pytest.approx(0.5)
+    assert snapshot.review_accuracy.total == 3
+    assert snapshot.review_accuracy.hit == 2
+    assert snapshot.review_accuracy.rate == pytest.approx(2 / 3)
 
-    assert snapshot.quiz_retry.attempts == 2
-    assert snapshot.quiz_retry.retries == 1
-    assert snapshot.quiz_retry.failures == 1
-    assert snapshot.quiz_retry.rate == pytest.approx(0.5)
+
+# ------------------------------------------------------------ 检测答对率
+def test_quiz_accuracy_aggregates_non_practice_quizzes(db: Database) -> None:
+    seed_quiz(db, article_date="2026-11-10", level="B1", score=3, total=4)
+    seed_quiz(db, article_date="2026-11-15", level="A2", score=1, total=4)
+    # 练习模式与窗口外的检测都不进入答对率。
+    seed_quiz(db, article_date="2026-11-17", level="B1", score=0, practice=True)
+    seed_quiz(db, article_date="2026-09-01", level="B1", score=0)
+
+    snapshot = make_service(db).build(on=ON)
+
+    assert snapshot.quiz_accuracy.total == 8
+    assert snapshot.quiz_accuracy.hit == 4
+    assert snapshot.quiz_accuracy.rate == pytest.approx(0.5)
+
+
+def test_quiz_accuracy_uses_completion_date(db: Database) -> None:
+    """文章日期在窗口外、完成日期在窗口内的检测仍应计入答对率。"""
+    seed_quiz(
+        db,
+        article_date="2026-10-15",
+        level="B1",
+        score=3,
+        completed_at="2026-11-17T20:00:00",
+    )
+
+    snapshot = make_service(db).build(on=ON)
+
+    assert snapshot.quiz_accuracy.total == 4
+    assert snapshot.quiz_accuracy.hit == 3
 
 
 # ---------------------------------------------------------------- 得分趋势

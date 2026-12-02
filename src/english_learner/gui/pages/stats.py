@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 
 from ...models.entities import AIUsageSummary, today_str
 from ...services.app_context import AppContext
-from ...services.metrics_service import MetricsSnapshot, PlanCompletion, RateMetric, RetryMetric
+from ...services.metrics_service import MetricsSnapshot, PlanCompletion, RateMetric
 from ...services.quiz_insights import (
     ERROR_TYPE_LABELS,
     ERROR_TYPE_LABELS_EN,
@@ -231,9 +231,9 @@ class StatsPage(QWidget):
         metrics = (
             ("first_pass", "生词首次通过", "First-pass"),
             ("relearn", "词回炉率", "Relearn rate"),
+            ("review_accuracy", "复习正确率", "Review accuracy"),
+            ("quiz_accuracy", "检测答对率", "Quiz accuracy"),
             ("plan", "计划完成率", "Plan done"),
-            ("article_retry", "文章生成重试", "Article retry"),
-            ("quiz_retry", "阅读检测重试", "Quiz retry"),
         )
         self._effect_tiles: dict[str, MetricTile] = {}
         self._effect_captions: dict[str, tuple[str, str]] = {}
@@ -253,9 +253,11 @@ class StatsPage(QWidget):
 
         note = self._themed_label(
             "首次通过率看每个词的第一次复习评分；回炉率 = 复习过的词里出现过"
-            "“忘记 / 模糊”的比例；重试率 = 重试请求占该任务全部请求的比例。",
+            "“忘记 / 模糊”的比例；复习正确率按次数统计评分 ≥ 认识 的比例；"
+            "检测答对率 = 非练习检测的答对题数占总题数的比例。",
             "First-pass uses each word's first review; relearn = share of reviewed "
-            "words that ever scored Forgot/Vague; retry = retries over all attempts.",
+            "words that ever scored Forgot/Vague; review accuracy counts every review; "
+            "quiz accuracy = correct answers over all questions.",
             "muted",
         )
         note.setWordWrap(True)
@@ -612,9 +614,9 @@ class StatsPage(QWidget):
             return
         self._effect_tiles["first_pass"].set_value(self._rate_text(snapshot.first_pass))
         self._effect_tiles["relearn"].set_value(self._rate_text(snapshot.relearn))
+        self._effect_tiles["review_accuracy"].set_value(self._rate_text(snapshot.review_accuracy))
+        self._effect_tiles["quiz_accuracy"].set_value(self._rate_text(snapshot.quiz_accuracy))
         self._effect_tiles["plan"].set_value(self._plan_text(snapshot.plan))
-        self._effect_tiles["article_retry"].set_value(self._retry_text(snapshot.article_retry))
-        self._effect_tiles["quiz_retry"].set_value(self._retry_text(snapshot.quiz_retry))
         self._trend_label.setText(self._trend_text(snapshot))
 
     def _render_usage(self) -> None:
@@ -917,13 +919,6 @@ class StatsPage(QWidget):
         if rate is None:
             return "—"
         return f"{metric.hit}/{metric.total} · {rate:.0%}"
-
-    @staticmethod
-    def _retry_text(metric: RetryMetric) -> str:
-        rate = metric.rate
-        if rate is None:
-            return "—"
-        return f"{metric.retries}/{metric.attempts} · {rate:.0%}"
 
     @staticmethod
     def _plan_text(plan: PlanCompletion | None) -> str:

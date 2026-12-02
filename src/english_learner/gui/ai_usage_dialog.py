@@ -42,6 +42,11 @@ from .pages.common import Card, divider
 # 明细最多展示 500 条：再多的历史用导出 JSON 看。
 DETAIL_LIMIT = 500
 
+# 重试率口径：`ai_calls.attempt > 1` 为一次重试；文章精确匹配任务名，
+# 检测用前缀覆盖出题 / 讲评 / 盲评等全部阶段。
+ARTICLE_TASK = "每日文章"
+QUIZ_TASK_PREFIX = "阅读检测"
+
 # (展示名, 天数)；None 表示不限时间（全部）。
 RANGE_OPTIONS: tuple[tuple[str, int | None], ...] = (
     ("今天", 1),
@@ -292,7 +297,9 @@ class AIUsageDialog(QDialog):
         self._sync_task_options()
 
         summary = self._repo.summary(since=since)
-        self._render_summary(summary)
+        article_retry = self._repo.attempt_stats(since=since, task=ARTICLE_TASK)
+        quiz_retry = self._repo.attempt_stats(since=since, task_prefix=QUIZ_TASK_PREFIX)
+        self._render_summary(summary, article_retry, quiz_retry)
         self._render_task_table(self._repo.by_task(since=since))
         rows = self._repo.list_recent(
             DETAIL_LIMIT,
@@ -316,7 +323,12 @@ class AIUsageDialog(QDialog):
         self._task_combo.setCurrentIndex(index if index >= 0 else 0)
         self._task_combo.blockSignals(False)
 
-    def _render_summary(self, summary: AIUsageSummary) -> None:
+    def _render_summary(
+        self,
+        summary: AIUsageSummary,
+        article_retry: tuple[int, int, int],
+        quiz_retry: tuple[int, int, int],
+    ) -> None:
         self._metric_labels["calls"].setText(f"{summary.calls:,}")
         self._metric_labels["failed"].setText(f"{summary.failed_calls:,}")
         self._metric_labels["total_tokens"].setText(f"{summary.total_tokens:,}")
@@ -327,9 +339,20 @@ class AIUsageDialog(QDialog):
         range_label = RANGE_OPTIONS[self._range_combo.currentIndex()][0]
         self._summary_note.setText(
             f"{range_label} · 成功 {summary.ok_calls:,} 次 · "
-            f"失败 {summary.failed_calls:,} 次；汇总/按任务只受时间范围影响；"
-            "token 以服务端 usage 为准，未返回不计入。"
+            f"失败 {summary.failed_calls:,} 次 · "
+            f"{self._retry_text('文章', article_retry)} · "
+            f"{self._retry_text('检测', quiz_retry)}；"
+            "汇总/按任务只受时间范围影响；token 以服务端 usage 为准，未返回不计入。"
         )
+
+    @staticmethod
+    def _retry_text(label: str, stats: tuple[int, int, int]) -> str:
+        """把 `(首次, 重试, 失败)` 格式化成“重试 n/全部 · 百分比”。"""
+        firsts, retries, _failures = stats
+        attempts = firsts + retries
+        if not attempts:
+            return f"{label}重试 —"
+        return f"{label}重试 {retries}/{attempts} · {retries / attempts:.0%}"
 
     def _render_task_table(self, rows: list[AIUsageByTask]) -> None:
         table = self._task_table

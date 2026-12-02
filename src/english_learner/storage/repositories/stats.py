@@ -198,7 +198,7 @@ class AICallRepo(_BaseRepo):
         """某类任务的重试统计：`(首次尝试数, 重试尝试数, 失败尝试数)`。
 
         `ai_calls` 每次真实 HTTP 尝试一行，`attempt` 从 1 开始；业务层用
-        “重试尝试 / 全部尝试”作为重试率，见 `services/metrics_service.py`。
+        “重试尝试 / 全部尝试”作为重试率，见 `gui/ai_usage_dialog.py`。
         `since / until` 是日期上/下界（含当天），`until` 用于排除未来记录。
         `task` 精确匹配，`task_prefix` 前缀匹配（如“阅读检测”覆盖全部阶段）。
         """

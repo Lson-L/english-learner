@@ -113,7 +113,8 @@ def test_effect_card_empty_database(tmp_path: Path) -> None:
 
     assert page._effect_tiles["first_pass"].value == "—"
     assert page._effect_tiles["plan"].value == "—"
-    assert page._effect_tiles["article_retry"].value == "—"
+    assert page._effect_tiles["review_accuracy"].value == "—"
+    assert page._effect_tiles["quiz_accuracy"].value == "—"
     assert "还没有完成的阅读检测" in page._trend_label.text()
     db.close()
 
@@ -128,6 +129,8 @@ def test_effect_card_renders_reviews_and_quiz_trend(tmp_path: Path) -> None:
 
     assert page._effect_tiles["first_pass"].value == "1/1 · 100%"
     assert page._effect_tiles["relearn"].value == "0/1 · 0%"
+    assert page._effect_tiles["review_accuracy"].value == "1/1 · 100%"
+    assert page._effect_tiles["quiz_accuracy"].value == "4/4 · 100%"
     assert page._effect_tiles["plan"].value == "—"
     trend_text = page._trend_label.text()
     assert "B1 · 1 次 · 最近一次 100%" in trend_text
