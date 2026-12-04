@@ -213,7 +213,7 @@ class AIClient:
                     }
                 ],
                 # 给 thinking 模型留出额度，避免推理把输出额度吃光后返回空内容。
-                max_tokens=1024,
+                max_tokens=15000,
             )
         except Exception as exc:  # noqa: BLE001 - 统一翻译成 AIError
             logger.warning("连接测试失败: %s", exc)

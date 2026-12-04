@@ -75,7 +75,7 @@ class ReviewHelpService:
         )
         logger.info("复习求助 prompt=%s word=%s rating=%s", PROMPT_VERSION, word.lemma, rating)
         text = self._client.complete_json(
-            messages, temperature=0.5, max_tokens=1200, task="复习求助"
+            messages, temperature=0.5, max_tokens=15000, task="复习求助"
         )
         try:
             data = parse_json_object(text)

@@ -140,7 +140,7 @@ class AssessmentService:
             score.summary(),
         )
         text = self._client.complete_json(
-            messages, temperature=0.2, max_tokens=1200, task="水平测评"
+            messages, temperature=0.2, max_tokens=15000, task="水平测评"
         )
         try:
             data = parse_json_object(text)

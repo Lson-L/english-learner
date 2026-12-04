@@ -27,13 +27,14 @@ EVIDENCE_STRONG_THRESHOLD = 0.6
 # 盲评建议只作为一条弱观测进入后验。
 BLIND_OBSERVATION_WEIGHT = 0.5
 
-# 各任务的输出额度：宁可给宽一点，避免 JSON 被截断。
-# 对带 thinking 的模型，推理也会消耗额度，所以这里比“正文长度”宽不少。
-STAGE_ONE_MAX_TOKENS = 4000
-STAGE_TWO_MAX_TOKENS = 5000
-QUESTION_REVIEW_MAX_TOKENS = 1500
-GRADING_MAX_TOKENS = 6000
-BLIND_MAX_TOKENS = 1000
+# 各任务的输出额度：统一给到 15000，与文章生成同档。
+# 对带 thinking 的模型，推理也会消耗输出额度（实测审核 1500 会撞
+# finish_reason=length），所以宁可给宽一点；max_tokens 只是上限，不生成就不计费。
+STAGE_ONE_MAX_TOKENS = 15000
+STAGE_TWO_MAX_TOKENS = 15000
+QUESTION_REVIEW_MAX_TOKENS = 15000
+GRADING_MAX_TOKENS = 15000
+BLIND_MAX_TOKENS = 15000
 
 # 选择题补充说明的截断长度：只给 AI 当错因线索，不需要长篇大论。
 MAX_CHOICE_NOTE_CHARS = 200

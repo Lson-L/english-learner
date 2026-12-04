@@ -48,7 +48,8 @@ _WORD_RE = re.compile(r"^[A-Za-z][A-Za-z'\-]*$")
 # 后台预取：每篇文章最多预查多少个词、单次批量请求的输出额度。
 # 数量刻意压在一屏阅读会点到的量级：太多会让预取请求本身变慢、也浪费 token。
 PREFETCH_LIMIT = 10
-PREFETCH_MAX_TOKENS = 1800
+# 统一给到 15000：thinking 模型的推理也占输出额度，额度只是上限、不生成不计费。
+PREFETCH_MAX_TOKENS = 15000
 # 预取是“失败也无所谓”的后台增强：比业务默认的 300s 读超时短得多，
 # 这样关闭窗口时不会为了一个用户根本没看到的请求干等五分钟。
 # 刻意略大于 30s（客户端“超时后是否自动重试”的阈值）：预取超时就直接放弃，
@@ -349,10 +350,12 @@ class DictionaryService:
         if timeout is None:
             # 普通查词沿用客户端默认超时；也兼容只实现旧签名（没有 timeout）
             # 的 TextCompleter 测试替身。
-            text = self._client.complete_json(messages, temperature=0.3, max_tokens=1500, task=task)
+            text = self._client.complete_json(
+                messages, temperature=0.3, max_tokens=15000, task=task
+            )
         else:
             text = self._client.complete_json(
-                messages, temperature=0.3, max_tokens=1500, timeout=timeout, task=task
+                messages, temperature=0.3, max_tokens=15000, timeout=timeout, task=task
             )
         try:
             data = parse_json_object(text)
@@ -538,7 +541,7 @@ class DictionaryService:
         messages = build_mnemonic_messages(word, level)
         logger.info("生成记忆方法 prompt=%s word=%s", PROMPT_VERSION, word.lemma)
         text = self._client.complete_json(
-            messages, temperature=0.5, max_tokens=800, task="记忆方法"
+            messages, temperature=0.5, max_tokens=15000, task="记忆方法"
         )
         try:
             data = parse_json_object(text)

@@ -46,8 +46,9 @@ logger = logging.getLogger(__name__)
 # 重写文章时最多带多少个今日生词；太多会挤占篇幅、伤害流畅度。
 MAX_FEEDBACK_WORDS = 8
 
-# 调级 JSON 的输出额度：只返回评级与简短说明。
-LEVEL_FEEDBACK_MAX_TOKENS = 1200
+# 调级 JSON 的输出额度：只返回评级与简短说明；统一给到 15000，给 thinking 留余量
+# （额度只是上限，不生成就不计费）。
+LEVEL_FEEDBACK_MAX_TOKENS = 15000
 
 # 反馈里的方向词：用于本地兜底，防止模型给出与用户感受相反或跨级的结果。
 _DIFFICULT_MARKERS = (

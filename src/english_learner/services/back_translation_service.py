@@ -39,8 +39,9 @@ logger = logging.getLogger(__name__)
 TASK_TRANSLATE = "回译出题"
 TASK_GRADE = "回译批改"
 
-TRANSLATE_MAX_TOKENS = 1200
-GRADE_MAX_TOKENS = 2400
+# 统一给到 15000：thinking 模型的推理也占输出额度，额度只是上限、不生成不计费。
+TRANSLATE_MAX_TOKENS = 15000
+GRADE_MAX_TOKENS = 15000
 
 
 class BackTranslationService:
