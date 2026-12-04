@@ -245,6 +245,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     # `QApplication.quit()`（导入数据库后的“立即重启”）不会触发 closeEvent，
     # 这里补一次，保证窗口大小 / 最大化状态不会丢。
     window.save_window_state()
+    # 发音下载不属于任何页面，quit() 路径也不会经过 closeEvent；在这里统一收尾。
+    from .gui.audio import shutdown_pronunciation_player
+
+    shutdown_pronunciation_player()
     # 被取消但仍在等 HTTP 返回的任务可能还会写库，先等它们结束再关连接。
     wait_for_orphans()
     # 正常退出时显式释放连接，WAL 能干净合并，下次启动的备份/导入不受影响。

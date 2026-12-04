@@ -358,6 +358,24 @@ QPushButton#linkButton:hover {
     color: __ACCENT_HOVER__;
     text-decoration: underline;
 }
+/* 发音小喇叭：图标由 SpeakerButton.paintEvent 自绘，这里只给颜色与 hover 底色。 */
+QPushButton#speakerButton {
+    background: transparent;
+    border: none;
+    padding: 0;
+    color: __TEXT_MUTED__;
+}
+QPushButton#speakerButton:hover {
+    color: __ACCENT__;
+    background: __HOVER_BG__;
+    border-radius: 10px;
+}
+QPushButton#speakerButton:pressed {
+    color: __ACCENT_HOVER__;
+}
+QPushButton#speakerButton:disabled {
+    color: __TEXT_DISABLED__;
+}
 
 /* ---------- 滚动区 ---------- */
 QScrollArea {

@@ -1159,3 +1159,32 @@ def test_level_feedback_replacement_marks_real_article_overridden(
     assert history.status == "overridden"
     assert history.outcome == "skip"
     assert page._real_override_ref == ""
+
+
+def test_reader_pronounce_button_uses_shared_player(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    get_app()
+    db.articles.insert(make_article())
+    calls: list[str] = []
+
+    class FakePlayer:
+        def speak(self, word: str, *, on_error=None) -> None:
+            calls.append(word)
+
+    monkeypatch.setattr(
+        "english_learner.gui.pages.reader.pronunciation_player",
+        lambda: FakePlayer(),
+    )
+    context = AppContext(
+        AIConfig(base_url="https://api.example.com/v1", api_key="sk-test", model="test"),
+        ConfigStore(Path("unused.json")),
+        db,
+    )
+    page = ReaderPage(context)
+    word = db.words.upsert(make_word())
+    page._panel.show_definition(word, "Small habits are powerful.")
+
+    page._panel._speak_button.click()
+
+    assert calls == ["habits"]

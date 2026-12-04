@@ -1746,3 +1746,49 @@ AI 用量从设置页收拢到统计页，并按重要程度重排布局（成�
 `verification/VERIFICATION_M8.md`。
 
 **待办**：热力图点击跳转当天文章（需要 MainWindow 路由与 ReaderPage 打开指定日期）。
+
+## 单词发音（2026-12-04）
+
+**目标**：在释义卡、生词本详情、复习卡三处提供单词美式发音；有道在线下载一次，
+之后读本地缓存离线播放；失败只提示，再点即重试；不引入系统 TTS 或设置页。
+
+**改动**：
+
+- `services/pronunciation.py`（新增）：固定有道美音 `type=2`；按规范化单词的
+  sha1 生成缓存路径（`%APPDATA%/EnglishLearner/audio/youdao-us/`）；下载与缓存
+  命中统一用 MP3 头（ID3 / MPEG 帧同步）校验；`.part` 原子写入；失败不写负面
+  缓存；超过 200MB 按 mtime 做 LRU 并保留刚写入文件。
+- `gui/audio.py`（新增）：共享 `PronunciationPlayer` 单例；`QMediaPlayer` +
+  `QAudioOutput` 播放本地 MP3；未命中时用 `TaskSlot` 后台下载；请求代次丢弃
+  “worker 已结束、信号仍在队列”的迟到结果；同词在途复用请求；旧播放 / 旧下载
+  总会被新请求打断；`FormatError` 时先标记可疑缓存，下次请求该词再删除或改名
+  `.bad`；`shutdown()` 收尾线程。
+- `gui/widgets/speaker_button.py`（新增）：纯图标小喇叭按钮，QPainter 自绘，
+  无 emoji / 图标字体，颜色走 QSS `#speakerButton`，不抢焦点。
+- `gui/widgets/word_panel.py`：新增 `pronounce_requested` 信号与图标按钮；
+  `gui/pages/reader.py` 连接共享播放器，失败写状态栏。
+- `gui/pages/vocabulary.py`：详情音标行新增图标按钮，播放当前选中词。
+- `gui/pages/review.py`：复习卡音标行新增图标按钮；看词正面显示，拼写 / 语境
+  正面隐藏，翻面或作答后显示。
+- `gui/theme.py`：新增 `#speakerButton` 的默认 / hover / pressed / disabled 配色。
+- `gui/i18n.py`：不新增按钮文案（纯图标），移除临时用过的“发音”映射。
+- `gui/main_window.py` / `app.py`：正常关闭与 `QApplication.quit()` 重启路径
+  都会调用 `shutdown_pronunciation_player()`。
+- `DailyEnglish.spec`：保留 `plugins/multimedia/windowsmediaplugin.dll` 与
+  `Qt6Network.dll`（`Qt6Multimedia.dll` 依赖后者），不收集 QtTextToSpeech。
+- 文档：ARCHITECTURE 文件地图与「单词发音」小节；PROGRESS 看板与当前能力。
+
+**测试**：新增 `test_english_learner_pronunciation.py`（13 个）与
+`test_english_learner_audio.py`（12 个），并在 reader / review / vocabulary
+页面测试中补发音用例。实际运行发音服务 13、播放器 12、生词本 24、复习 41、
+阅读 40、主题 21、GUI 冒烟 13，共 **165 个用例全部通过**；
+`ruff check` 与 `ruff format --check` 通过；未跑全量。
+
+**验收**：外部独立静态审查。第 1 轮发现 P1（已结束 worker 的排队结果覆盖新词）、
+P2（`quit()` 重启路径未收尾下载线程）、P3（坏缓存永久失败、同词重复下载），
+均已修复并补回归测试；第 2 轮确认 P1/P2 修复且无新 P0/P1/P2；第 3 轮确认
+图标化与 P3 修复。报告见 `verification/VERIFICATION_单词发音.md`。
+
+**遗留（P3 观察）**：同一单词下载在途时再次点击静默复用，不显示“正在下载”；
+A→B→A 快速切换时极低概率仍可能有两个旧 worker 争用同一个 `.part`；页面切走
+时不会主动 `stop()` 播放。以上不影响主流程，后续按需处理。

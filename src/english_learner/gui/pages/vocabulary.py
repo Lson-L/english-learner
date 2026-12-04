@@ -35,8 +35,10 @@ from PySide6.QtWidgets import (
 from ...models.entities import ReviewLog, Word
 from ...services.app_context import AppContext
 from ...services.srs import RATING_LABELS
+from ..audio import pronunciation_player
 from ..meaning_text import display_meaning_text, flatten_meaning_text
 from ..widgets import busy_progress_bar
+from ..widgets.speaker_button import SpeakerButton
 from ..workers import TaskSlot, TaskWorker
 from .common import PageHeader, set_status
 
@@ -265,6 +267,9 @@ class VocabularyPage(QWidget):
         self._pos_label.setObjectName("wordPos")
         phonetic_row.addWidget(self._phonetic_label)
         phonetic_row.addWidget(self._pos_label)
+        self._pronounce_button = SpeakerButton()
+        self._pronounce_button.clicked.connect(self._on_pronounce_clicked)
+        phonetic_row.addWidget(self._pronounce_button)
         phonetic_row.addStretch(1)
         body.addLayout(phonetic_row)
 
@@ -555,6 +560,7 @@ class VocabularyPage(QWidget):
         self._selected = word
         self._detail_placeholder.setVisible(False)
         self._detail_scroll.setVisible(True)
+        self._pronounce_button.setEnabled(True)
 
         self._title_label.setText(word.display_form or word.lemma)
         if word.display_form and word.display_form.lower() != word.lemma.lower():
@@ -624,6 +630,7 @@ class VocabularyPage(QWidget):
     def _clear_detail(self) -> None:
         self._selected = None
         self._baseline = None
+        self._pronounce_button.setEnabled(False)
         self._help_log_label.setText("")
         self._detail_scroll.setVisible(False)
         self._detail_placeholder.setVisible(True)
@@ -688,6 +695,19 @@ class VocabularyPage(QWidget):
         if article is None:
             return ""
         return f"出处：{article.title}（{article.article_date}）"
+
+    # ------------------------------------------------------------------ 发音
+    def _on_pronounce_clicked(self) -> None:
+        word = self._selected
+        if word is None:
+            return
+        pronunciation_player().speak(
+            word.display_form or word.lemma,
+            on_error=self._on_pronounce_failed,
+        )
+
+    def _on_pronounce_failed(self, message: str) -> None:
+        set_status(self._status, message, "error")
 
     # ------------------------------------------------------------------ 操作
     def _save_meaning(self) -> bool:

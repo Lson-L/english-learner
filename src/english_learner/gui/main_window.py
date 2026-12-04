@@ -387,6 +387,10 @@ class MainWindow(QMainWindow):
 
     def _stop_worker_threads(self) -> None:
         """先请求取消并给几秒宽限；仍不结束就阻塞等待，避免 QThread 销毁警告。"""
+        # 发音播放器的下载线程不属于任何页面，单独收尾；没用过发音时是空操作。
+        from .audio import shutdown_pronunciation_player
+
+        shutdown_pronunciation_player()
         stuck: list[TaskWorker] = []
         for page in self._pages:
             shutdown = getattr(page, "shutdown", None)

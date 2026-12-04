@@ -648,3 +648,28 @@ def test_batch_delete_selected_words(db: Database, tmp_path: Path) -> None:
     assert db.words.count() == 1
     assert page._table.rowCount() == 1
     assert "已删除 2 个词" in page._status.text()
+
+
+def test_pronounce_button_speaks_selected_word(
+    db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    get_app()
+    db.words.upsert(make_word("alpha", display_form="ALPHA"))
+
+    calls: list[str] = []
+
+    class FakePlayer:
+        def speak(self, word: str, *, on_error=None) -> None:
+            calls.append(word)
+
+    monkeypatch.setattr(
+        "english_learner.gui.pages.vocabulary.pronunciation_player",
+        lambda: FakePlayer(),
+    )
+    page = VocabularyPage(make_context(db, tmp_path))
+    page.on_activated()
+
+    assert page._pronounce_button.text() == ""
+    page._pronounce_button.click()
+
+    assert calls == ["ALPHA"]

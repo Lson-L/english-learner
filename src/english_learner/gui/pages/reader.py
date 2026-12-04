@@ -38,6 +38,7 @@ from ...services.app_context import AppContext
 from ...services.dictionary_service import LookupResult, normalize_lemma
 from ...services.readability import ReadabilityMetrics, threshold_warnings
 from ...services.reading_quiz_service import UPGRADE_EVIDENCE_REQUIRED
+from ..audio import pronunciation_player
 from ..level_feedback_dialog import LevelFeedbackDialog
 from ..reading_quiz_dialog import ReadingQuizDialog
 from ..real_text_source_dialog import RealTextSourceDialog
@@ -168,6 +169,7 @@ class ReaderPage(QWidget):
         self._panel = WordPanel(self)
         self._panel.add_requested.connect(self._on_add_requested)
         self._panel.refresh_requested.connect(self._on_refresh_requested)
+        self._panel.pronounce_requested.connect(self._on_pronounce_requested)
         self._panel.close_requested.connect(self._hide_word_card)
         shadow = QGraphicsDropShadowEffect(self._panel)
         shadow.setBlurRadius(28)
@@ -587,6 +589,13 @@ class ReaderPage(QWidget):
             return
         lemma, _, _, sentence = self._pending
         self._start_lookup(lemma, sentence, refresh=True)
+
+    def _on_pronounce_requested(self, word: str) -> None:
+        """释义卡的「发音」按钮：只读音不查词，也不影响当前查词状态。"""
+        pronunciation_player().speak(word, on_error=self._on_pronounce_failed)
+
+    def _on_pronounce_failed(self, message: str) -> None:
+        set_status(self._status, message, "error")
 
     def _on_lookup_ready(self, result: object) -> None:
         if self._pending is None:

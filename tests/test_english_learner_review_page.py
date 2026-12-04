@@ -978,3 +978,71 @@ def test_switch_mode_cycles_between_available_modes(db: Database, tmp_path: Path
 
     # 切换题型只是内存状态：没有评分、没有日志。
     assert db.reviews.list_for_word(word_id) == []
+
+
+# ---------------------------------------------------------------- 发音按钮
+def test_pronounce_button_speaks_on_recognition_card(
+    db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    get_app()
+    db.words.upsert(make_word("alpha"))
+    calls: list[str] = []
+
+    class FakePlayer:
+        def speak(self, word: str, *, on_error=None) -> None:
+            calls.append(word)
+
+    monkeypatch.setattr(
+        "english_learner.gui.pages.review.pronunciation_player",
+        lambda: FakePlayer(),
+    )
+    page = ReviewPage(make_context(db, tmp_path))
+    page.on_activated()
+    page._start_session()
+
+    assert page._current_mode == CARD_RECOGNITION
+    assert page._pronounce_button.isHidden() is False
+
+    page._pronounce_button.click()
+
+    assert calls == ["alpha"]
+
+
+def test_pronounce_button_hidden_until_spelling_answer_revealed(
+    db: Database, tmp_path: Path
+) -> None:
+    get_app()
+    db.words.upsert(make_spelling_word())
+
+    page = ReviewPage(make_context(db, tmp_path))
+    page.on_activated()
+    page._start_session()
+
+    assert page._current_mode == CARD_SPELLING
+    # 拼写正面听到发音等于送答案，必须藏起来。
+    assert page._pronounce_button.isHidden() is True
+
+    page._reveal()
+
+    assert page._pronounce_button.isHidden() is False
+
+
+def test_pronounce_button_shown_after_context_answer(db: Database, tmp_path: Path) -> None:
+    get_app()
+    for lemma in ("alpha", "beta", "gamma", "delta"):
+        db.words.upsert(make_word(lemma))
+
+    page = ReviewPage(make_context(db, tmp_path))
+    page.on_activated()
+    page._start_session()
+
+    # 直接构造语境题，验证正面隐藏、作答后显示的显隐规则。
+    page._current_mode = CARD_CONTEXT
+    page._context_question = page._context_question_for(page._current)
+    assert page._context_question is not None
+    page._show_context_front()
+    assert page._pronounce_button.isHidden() is True
+
+    page._choose_context(0)
+
+    assert page._pronounce_button.isHidden() is False

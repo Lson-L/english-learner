@@ -49,6 +49,7 @@ src/english_learner/
 │   ├── log_files.py            日志尾部读取 / 轮转文件排序 / 关键字筛选（纯 Python）
 │   ├── learner_memory.py       学习者记忆：本地派生摘要 + 按任务过滤（M5.2）
 │   ├── readability.py          本地可读性指标：生词比例 / 句长 / 目标词覆盖（M5.3，纯函数）
+│   ├── pronunciation.py        单词发音：固定有道美音接口 + 本地 MP3 缓存（纯 Python，不依赖 PySide6）
 │   ├── back_translation.py     回译：切句 / 抽句 / 译文与批改解析（M5.4，纯函数）
 │   ├── back_translation_service.py 回译出题缓存 + 批量批改（M5.4，两次 AI 调用）
 │   ├── metrics_service.py      学习效果度量：通过率 / 回炉率 / 正确率 / 答对率 / 计划完成 / 趋势（M5.5，纯本地）
@@ -62,6 +63,7 @@ src/english_learner/
     ├── fonts.py                内置字体注册 + 全局英文字体（默认 Lexend，可选 Literata/Georgia/Inter）
     ├── theme.py                全局 QSS（含阅读器/释义卡/测评短文样式）
     ├── splash.py               启动遮罩：重依赖导入期间给反馈（只依赖 PySide6 与 theme）
+    ├── audio.py                单词发音播放器：共享单例、QMediaPlayer、缓存优先、下载走 TaskSlot
     ├── workers.py              TaskWorker(QThread) + TaskSlot（单任务槽位）：AI 调用必须走这里；支持协作式取消
     ├── app_restart.py          重启应用（导入数据库后立即生效；开发环境用 -m，打包后拉起 exe）
     ├── onboarding.py           3 步配置向导
@@ -78,7 +80,8 @@ src/english_learner/
     ├── window_state.py         窗口几何保存 / 恢复（saveGeometry ↔ config.json）
     ├── widgets/
     │   ├── article_view.py     只读 QTextEdit：双击取词、高亮、17px/1.8 行距
-    │   ├── word_panel.py       悬浮释义卡（可滚动/关闭）+ 加入生词本按钮
+    │   ├── word_panel.py       悬浮释义卡（可滚动/关闭）+ 加入生词本 / 按本句重查 / 发音
+    │   ├── speaker_button.py   发音小喇叭图标按钮（QPainter 自绘，无文字 / 无 emoji）
     │   ├── charts.py           自绘图表：热力图 / 累计曲线 / 堆叠柱 / 分段条 / 折线 / 横条 / 复习负载（跟随主题）
     │   └── achievements.py     成就墙：徽章网格 + 进度条 + 解锁态与解锁日期
     └── pages/
@@ -1232,3 +1235,34 @@ tests/（共 678 个用例，全部 mock AI、无网络）
   首次学习优先，用户可单卡切换；`review_logs.mode` 只做统计，不参与 SRS。
 - **回退**：`real_text.auto_enabled=false` 即停止自动供给；阅读页「换回 AI 文章」
   随时可用，失败保留原真实文章。
+
+## 单词发音（2026-12）
+
+- **分层**：`services/pronunciation.py` 只做 URL / 缓存 / 下载 / 校验，纯 Python；
+  `gui/audio.py` 的 `PronunciationPlayer` 负责播放与线程调度。服务层不得 import
+  PySide6，播放器不直接拼 HTTP。
+- **音源固定**：有道 `dictvoice?audio=<word>&type=2`（美音）。不提供口音 / 音源
+  切换，也不做系统 TTS 兜底；下载失败只提示，用户再次点击就是重试。
+- **缓存**：`%APPDATA%/EnglishLearner/audio/youdao-us/<slug>-<sha1前12位>.mp3`；
+  缓存命中直接播放，完全离线。下载校验与命中校验统一只接受 MP3 头（ID3 标签或
+  MPEG 帧同步），`Content-Type` 只用于日志，HTML 错误页 / 其它音频格式不进缓存；
+  先写 `.part` 再原子替换。超过 200MB 按 mtime 静默 LRU 清理，且永远保留本次
+  刚写入的文件。
+- **线程**：未命中缓存的下载必须走 `TaskSlot`；播放本地文件由 QMediaPlayer
+  异步完成。`speak()` 会先停旧播放并取消旧下载，并用自增的请求代次丢弃
+  “worker 已结束、信号还在事件队列”的迟到结果（`retire_worker` 对已结束
+  线程不会断连，不能只依赖它）。同一个词在途时重复点击复用原请求，避免并发
+  写同一个 `.part`。退出时 `MainWindow._stop_worker_threads()` 与
+  `app.main()` 的 `quit()` 路径都会调 `shutdown_pronunciation_player()`。
+- **坏缓存**：`cached_file()` 会读 4 字节 MP3 头，非空但头不合法按未命中；
+  文件头合法但 QMediaPlayer 报 `FormatError` 时只记为可疑缓存，等用户下次真正
+  请求该词时才删除（`unlink` 失败则改名 `.bad`）并重下，避免旧错误误删新词缓存。
+- **界面**：三处入口共用同一个播放器单例：阅读释义卡（`WordPanel` 发
+  `pronounce_requested` 信号）、生词本详情音标行、复习卡音标行。按钮是
+  `gui/widgets/speaker_button.py` 的 `SpeakerButton`：QPainter 自绘小喇叭
+  （不用 emoji / 图标字体），颜色走 QSS `#speakerButton` 的 `color`，随主题和
+  hover / disabled 变化。复习页只在单词已露出时显示按钮；拼写 / 语境题正面
+  隐藏，避免听音泄题。
+- **打包**：`DailyEnglish.spec` 必须保留 `plugins/multimedia/windowsmediaplugin.dll`
+  和 `Qt6Network.dll`（`Qt6Multimedia.dll` 依赖后者），`QtMultimedia.pyd` /
+  `Qt6Multimedia.dll` 随 import 自动收集。不需要 QtTextToSpeech 插件。

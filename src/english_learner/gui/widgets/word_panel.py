@@ -1,6 +1,6 @@
 """右侧释义卡：展示音标、词性、双语释义、例句和上下文句子。
 
-交互很克制：只有一个「加入生词本」按钮，是否可点由页面控制。
+交互很克制：加入生词本、按本句重查、发音都只是发信号，是否可点由页面控制。
 控件本身不发请求，只负责展示与发信号。
 """
 
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from ...models.entities import Word
 from ..meaning_text import display_meaning_text
+from .speaker_button import SpeakerButton
 
 
 def _label(object_name: str, *, wrap: bool = True) -> QLabel:
@@ -33,6 +34,8 @@ class WordPanel(QFrame):
     add_requested = Signal()
     refresh_requested = Signal()
     close_requested = Signal()
+    # 发音请求：参数是当前词条要读的英文（display_form 优先，退回 lemma）。
+    pronounce_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -78,6 +81,9 @@ class WordPanel(QFrame):
         self._pos = _label("wordPos", wrap=False)
         phonetic_row.addWidget(self._phonetic)
         phonetic_row.addWidget(self._pos)
+        self._speak_button = SpeakerButton()
+        self._speak_button.clicked.connect(self._emit_pronounce)
+        phonetic_row.addWidget(self._speak_button)
         phonetic_row.addStretch(1)
         detail.addLayout(phonetic_row)
 
@@ -148,6 +154,7 @@ class WordPanel(QFrame):
         self._close_button.setVisible(False)
         self._add_button.setVisible(False)
         self._refresh_button.setVisible(False)
+        self._speak_button.setVisible(False)
         self._status.setText("")
 
     def show_loading(self, word: str) -> None:
@@ -155,6 +162,7 @@ class WordPanel(QFrame):
         self._placeholder.setVisible(False)
         self._scroll.setVisible(True)
         self._close_button.setVisible(True)
+        self._speak_button.setVisible(False)
         self._title.setText(word)
         self._lemma.setText("")
         self._lemma.setVisible(False)
@@ -227,6 +235,7 @@ class WordPanel(QFrame):
         self._phonetic.setVisible(bool(word.phonetic))
         self._pos.setText(word.pos)
         self._pos.setVisible(bool(word.pos))
+        self._speak_button.setVisible(True)
         self._meaning_cn.setText(display_meaning_text(word.meaning_cn))
         self._meaning_cn.setVisible(bool(word.meaning_cn))
         self._meaning_en.setText(display_meaning_text(word.meaning_en))
@@ -262,7 +271,15 @@ class WordPanel(QFrame):
         self._mnemonic.setVisible(False)
         self._add_button.setVisible(False)
         self._refresh_button.setVisible(False)
+        self._speak_button.setVisible(False)
         self._status.setText("")
+
+    def _emit_pronounce(self) -> None:
+        """只发信号，不自己发请求；由阅读页决定交给哪个播放器。"""
+        word = self._current
+        if word is None:
+            return
+        self.pronounce_requested.emit(word.display_form or word.lemma)
 
     def mark_added(self, inserted: bool = True) -> None:
         self._add_button.setEnabled(False)

@@ -22,9 +22,9 @@ Java 对照：≈ maven-shade-plugin + launch4j 的合体 —— 把解释器、
   `gui/fonts.py` 里 `Path(__file__).parent.parent / "assets"` 的推算保持一致；
 - `console=False`：GUI 程序不留黑窗；未捕获异常由 app.py 的 excepthook
   弹窗 + 写 `%APPDATA%/EnglishLearner/logs/app.log`。
-- 裁剪清单见下方注释。界面只用到 PySide6 的 Core / Gui / Widgets 三个模块，
-  其余 Qt 模块都是 QtGui 插件连带进来的；每次升级 PySide6 后应重新跑一次
-  打包并做冒烟启动，确认没有裁掉运行时真正需要的插件。
+- 裁剪清单见下方注释。界面用到 PySide6 的 Core / Gui / Widgets，单词发音额外
+  用到 QtMultimedia（QMediaPlayer）；其余 Qt 模块都是插件连带进来的；每次升级
+  PySide6 后应重新跑一次打包并做冒烟启动，确认没有裁掉运行时真正需要的插件。
 
 @Author lson
 """
@@ -60,12 +60,12 @@ EXCLUDED_MODULES = [
 #    - Qml / Quick / VirtualKeyboard：virtualkeyboard 输入法插件连带；
 #    - Pdf：imageformats/qpdf 插件连带；
 #    - Svg：qsvg / qsvgicon 插件连带；
-#    - Network：TLS 插件连带（应用的联网走 Python httpx2，不走 Qt）；
 #    - OpenGL / opengl32sw：界面是纯 Widgets，没有 QOpenGLWidget；
 #      opengl32sw.dll 是软件 OpenGL 兜底，单个就占 20MB 解压体积。
+#    注意：Qt6Network.dll 不能删 —— 单词发音用的 Qt6Multimedia 依赖它；
+#    应用自身的联网仍走 Python httpx2，不经过 Qt。
 QT_DROP_BINARIES = {
     "PySide6/opengl32sw.dll",
-    "PySide6/Qt6Network.dll",
     "PySide6/QtNetwork.pyd",
     "PySide6/Qt6OpenGL.dll",
     "PySide6/Qt6Svg.dll",
@@ -78,11 +78,15 @@ QT_DROP_BINARIES = {
     "PySide6/Qt6VirtualKeyboard.dll",
 }
 
-# Qt 插件只保留三个：平台插件（没有它窗口起不来）、Win11 风格、ico 图标解码。
+# Qt 插件只保留运行必需的几个：
+# - 平台插件（没有它窗口起不来）、Win11 风格、ico 图标解码；
+# - multimedia：单词发音用 QMediaPlayer 播放本地 MP3，Windows 后端插件；
+# - texttospeech 不需要（本项目不在线合成语音）。
 QT_KEEP_PLUGINS = {
     "PySide6/plugins/platforms/qwindows.dll",
     "PySide6/plugins/styles/qmodernwindowsstyle.dll",
     "PySide6/plugins/imageformats/qico.dll",
+    "PySide6/plugins/multimedia/windowsmediaplugin.dll",
 }
 
 # 3) 不属于本项目的 DLL。
