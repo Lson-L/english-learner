@@ -145,9 +145,10 @@ PowerShell 里改环境变量的写法是 `$env:DAILYENGLISH_ONEDIR=1`，再执�
   `DailyEnglish.exe` 即可；启动更快，杀软误报更少，适合再做安装包。
 
 `DailyEnglish.spec` 已经裁掉了用不到的 Qt 模块与插件（Qml/Quick、Pdf、Svg、
-Network、OpenGL、虚拟键盘、多余图片格式等）以及 pygments/setuptools 等
-开发期依赖；界面只用到 QtCore / QtGui / QtWidgets，升级 PySide6 后重新打包
-需做一次双击冒烟测试。目标机器要求：**Windows 10 1809+ / Windows 11，64 位**。
+OpenGL、虚拟键盘、多余图片格式、Network 的 TLS 插件等）以及
+pygments/setuptools 等开发期依赖；注意 `PySide6.QtNetwork` 本身必须保留
+（`QtMultimedia.pyd` 会连带导入它）。界面只用 QtCore / QtGui / QtWidgets，
+升级 PySide6 后重新打包需做一次双击冒烟测试。目标机器要求：**Windows 10 1809+ / Windows 11，64 位**。
 
 分发时提醒使用者：exe 未做代码签名，首次运行可能被 SmartScreen 拦下，点
 「更多信息 → 仍要运行」即可；API Key 用 Windows DPAPI 加密，和当前 Windows

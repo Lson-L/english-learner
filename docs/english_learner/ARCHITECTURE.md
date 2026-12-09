@@ -308,12 +308,14 @@ tests/（共 678 个用例，全部 mock AI、无网络）
      下也能算对 —— 否则内置字体会静默回退成系统字体，界面看不出报错；
 - `console=False`：不留黑窗；未捕获异常走 `app.py` 的 excepthook 弹窗 + 写
   `%APPDATA%/EnglishLearner/logs/app.log`，所以打包版排查问题先看日志；
-- **裁剪**：界面只用 QtCore / QtGui / QtWidgets，但 PySide6 的 QtGui hook 会按
-  「模块 → 插件 → 插件依赖」连锁收集，把 Qml/Quick（虚拟键盘插件）、Pdf（qpdf
-  图片插件）、Svg、Network（TLS 插件）、OpenGL 全带进来。spec 里先按包内路径
-  过滤 `a.binaries`：Qt 插件只留 `platforms/qwindows.dll`、`styles/qmodernwindowsstyle.dll`、
-  `imageformats/qico.dll`，再显式丢弃 `opengl32sw.dll`（单文件 20MB，纯 Widgets
-  用不到）和其他连带 DLL；Python 侧 `excludes` 掉 pygments / setuptools 等。
+- **裁剪**：界面只用 QtCore / QtGui / QtWidgets（发音额外用 QtMultimedia），但
+  PySide6 的 QtGui hook 会按「模块 → 插件 → 插件依赖」连锁收集，把 Qml/Quick
+  （虚拟键盘插件）、Pdf（qpdf 图片插件）、Svg、Network（TLS 插件）、OpenGL
+  全带进来。spec 里先按包内路径过滤 `a.binaries`：Qt 插件只留
+  `platforms/qwindows.dll`、`styles/qmodernwindowsstyle.dll`、`imageformats/qico.dll`、
+  `multimedia/windowsmediaplugin.dll`，再显式丢弃 `opengl32sw.dll`（单文件 20MB，
+  纯 Widgets 用不到）和其他连带 DLL；**`QtNetwork.pyd` 不能裁**（QtMultimedia
+  连带导入，见 6.x 发音一节）；Python 侧 `excludes` 掉 pygments / setuptools 等。
   升级 PySide6 后插件依赖可能变化，**必须重新打包并双击冒烟**，不要只看构建成功；
 - **hiddenimports**：`gui/pages/__init__.py` 用模块级 `__getattr__` + `importlib.import_module`
   按需加载页面（避免循环导入），PyInstaller 静态分析看不到模块名，spec 里必须显式列出
@@ -1263,6 +1265,10 @@ tests/（共 678 个用例，全部 mock AI、无网络）
   （不用 emoji / 图标字体），颜色走 QSS `#speakerButton` 的 `color`，随主题和
   hover / disabled 变化。复习页只在单词已露出时显示按钮；拼写 / 语境题正面
   隐藏，避免听音泄题。
-- **打包**：`DailyEnglish.spec` 必须保留 `plugins/multimedia/windowsmediaplugin.dll`
-  和 `Qt6Network.dll`（`Qt6Multimedia.dll` 依赖后者），`QtMultimedia.pyd` /
-  `Qt6Multimedia.dll` 随 import 自动收集。不需要 QtTextToSpeech 插件。
+- **打包**：`DailyEnglish.spec` 必须保留 `plugins/multimedia/windowsmediaplugin.dll`、
+  `Qt6Network.dll` 和 **`QtNetwork.pyd`**：`Qt6Multimedia.dll` 依赖前者，
+  而 `QtMultimedia.pyd` 在 import 时会连带 `import PySide6.QtNetwork`。
+  只裁掉 pyd 时构建仍会成功，但打包版启动即报
+  `ImportError: could not import module 'PySide6.QtNetwork'`（2026-12-09 踩过）。
+  `QtMultimedia.pyd` / `Qt6Multimedia.dll` 随 import 自动收集；
+  TLS 插件不需要，QtTextToSpeech 插件也不需要。

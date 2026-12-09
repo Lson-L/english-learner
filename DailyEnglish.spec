@@ -62,11 +62,12 @@ EXCLUDED_MODULES = [
 #    - Svg：qsvg / qsvgicon 插件连带；
 #    - OpenGL / opengl32sw：界面是纯 Widgets，没有 QOpenGLWidget；
 #      opengl32sw.dll 是软件 OpenGL 兜底，单个就占 20MB 解压体积。
-#    注意：Qt6Network.dll 不能删 —— 单词发音用的 Qt6Multimedia 依赖它；
+#    注意：QtNetwork 不能删 —— QtMultimedia.pyd 在 import 时会连带
+#    `import PySide6.QtNetwork`，只留 Qt6Network.dll 而裁掉 QtNetwork.pyd
+#    会让打包版直接 `ImportError: could not import module 'PySide6.QtNetwork'`；
 #    应用自身的联网仍走 Python httpx2，不经过 Qt。
 QT_DROP_BINARIES = {
     "PySide6/opengl32sw.dll",
-    "PySide6/QtNetwork.pyd",
     "PySide6/Qt6OpenGL.dll",
     "PySide6/Qt6Svg.dll",
     "PySide6/Qt6Pdf.dll",
@@ -91,7 +92,8 @@ QT_KEEP_PLUGINS = {
 
 # 3) 不属于本项目的 DLL。
 #    - libcrypto/libssl-3-x64：PyInstaller 在构建机 PATH 上从 Git for Windows
-#      抓来的 QtNetwork OpenSSL 后端依赖，去掉 QtNetwork 后不再需要；
+#      抓来的 OpenSSL 后端依赖。TLS 插件已全部裁掉，QtNetwork 用不到它们；
+#      注意 QtNetwork.pyd 本身必须保留（见上方 QtMultimedia 依赖）；
 #    - ucrtbase / api-ms-win-*：Windows 10+ 由系统提供，原本是从 Miniconda
 #      目录误抓的，跟着 exe 走反而可能和使用者系统版本不一致。
 DROP_BINARY_NAMES = {
@@ -121,6 +123,7 @@ HIDDEN_IMPORTS = [
     "english_learner.gui.pages.reader",
     "english_learner.gui.pages.review",
     "english_learner.gui.pages.settings",
+    "english_learner.gui.pages.stats",
     "english_learner.gui.pages.today",
     "english_learner.gui.pages.vocabulary",
 ]
