@@ -42,7 +42,7 @@ src/english_learner/
 │   ├── sentence_service.py     句子解析与缓存：按 (article_id, sha1) 存 sentence_notes，90s 超时
 │   ├── level_feedback_service.py 阅读反馈调级：AI 重新定级 + 软约束重写今日文章
 │   ├── reading_quiz_service.py 兼容门面：re-export quiz 包（保持既有 import 路径）
-│   ├── quiz/                   阅读检测分层：constants / models / parsing / scoring / service
+│   ├── quiz/                   阅读检测分层：constants / models / parsing / scoring / generator / grader / level_resolver / service
 │   ├── level_estimator.py      纯函数后验估计器（逻辑斯蒂 + 先验 + 历史衰减）
 │   ├── quiz_calibration.py     难度/技能正确率与逐题对错统计
 │   ├── weekly_review_service.py 每周复盘：汇总数据 + AI 建议 + 用户确认
@@ -642,8 +642,9 @@ tests/（全部 mock AI、无网络）
   本地后验。盲评建议按方向编码：高于当前 → `(盲评档, correct=True)` 向上；
   低于当前 → `(盲评档, correct=False)` 向下；相同不产生观测。讲评 prompt 才包含
   当前等级、历史摘要与难度/技能正确率。
-- **题目审核**：`_review_questions()` 调用一次审核 prompt，按 `invalid_indices`
-  剔除；审核失败（网络/JSON）保留原题。审核后数量不足才重出，最多两次。
+- **题目审核**：`QuizGenerator.review_questions()` 调用一次审核 prompt，按
+  `invalid_indices` 剔除；审核失败（网络/JSON）保留原题。审核后数量不足才重出，
+  最多两次。
 - **选项打乱**：`shuffle_question_options()` 重排选项并重映射 `answer_index`；
   服务默认开启，测试可传 `shuffle_options=False` 以固定下标作答。
 - **每日一次正式检测**：用 `level_evidence.count_on(evidence_date)` 判断，
@@ -1380,3 +1381,26 @@ tests/（全部 mock AI、无网络）
 - 统计与首页文案从「累计生词」改为「累计词汇」，提示明确包含单词与短语；
   口径仍是 `words.in_vocabulary = 1`，短语与单词一起计数，不单独拆分；
 - 导出在 PG1 已包含 `words.kind / extra` 与 `sentence_notes`，PG5 只补回归测试。
+
+## 类拆分：阅读检测服务（2026-12-14）
+
+**背景**：按新的类大小口径（有效代码行 ≤700，500~700 为观察区，方法数 >30
+或有多个不相关职责仍应拆分），`ReadingQuizService` 原有约 1088 有效行 /
+47 个方法，混合了出题、判分、调级与落库。
+
+**拆分结果**：
+
+| 类 | 文件 | 职责 | 有效行 / 方法数 |
+|---|---|---|---:|
+| `ReadingQuizService` | `services/quiz/service.py` | 会话编排、缓存、第二轮推进、提交、真实文章练习、落库 | ~452 / 16 |
+| `QuizGenerator` | `services/quiz/generator.py` | 两轮出题、题型 / 角度抽样、题干避让、题目审核、选项打乱 | ~263 / 11 |
+| `QuizGrader` | `services/quiz/grader.py` | 并行盲评 + 讲评、JSON 重试、产出题解析、本地证据 | ~206 / 4 |
+| `LevelResolver` | `services/quiz/level_resolver.py` | 后验观测、连续证据策略、讲评文案、画像字段合并 | ~89 / 3 |
+
+- service 保留 `generate_stage_one` / `generate_stage_two` 与
+  `_pick_stage_one_types` / `_pick_boundary_types` / `_avoid_stems` /
+  `_weak_skills` 门面，旧调用与测试不需要改 import；
+- 依赖方向：`service → generator / grader / level_resolver`，
+  `level_resolver → grader`，没有反向依赖，`services/` 仍不依赖 GUI；
+- 拆分只搬代码，不改 prompt、温度、额度、task 标签、重试次数、后验顺序与
+  落库字段；真实文章练习仍在 session 计算历史之前返回，保持 0 次 AI 调用。

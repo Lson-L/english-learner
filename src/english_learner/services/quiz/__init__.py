@@ -5,7 +5,10 @@
 - models：结果对象与异常；
 - parsing：AI 输出解析与本地归一化；
 - scoring：本地证据打分与等级策略；
-- service：ReadingQuizService 编排（出题 / 判分 / 讲评 / 调级）。
+- generator：两轮出题、题型抽样、题目审核与重试；
+- grader：AI 讲评、盲评、产出题解析与本地证据；
+- level_resolver：后验、连续证据策略与讲评文案；
+- service：ReadingQuizService 编排与落库（保留同名门面方法）。
 """
 
 from .models import EvidenceSummary, InvalidQuizError, LevelDecision, QuizOutcome

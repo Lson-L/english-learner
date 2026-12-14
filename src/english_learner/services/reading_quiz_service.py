@@ -5,7 +5,10 @@
 - `quiz.parsing`：AI 输出解析与本地归一化；
 - `quiz.scoring`：本地证据与等级策略；
 - `quiz.constants`：阈值与提示词常量；
-- `quiz.service`：`ReadingQuizService` 编排。
+- `quiz.generator`：两轮出题、题型抽样、审核与重试；
+- `quiz.grader`：讲评、盲评、产出题解析与本地证据；
+- `quiz.level_resolver`：后验、连续证据策略与讲评文案；
+- `quiz.service`：`ReadingQuizService` 编排与落库。
 
 本模块只做 re-export，保持既有 import 路径不变。
 """

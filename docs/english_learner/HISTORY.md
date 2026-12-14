@@ -1943,3 +1943,33 @@ PG6 语法联动。
 收尾），第 3 轮确认无 P0/P1/P2，验收通过。第 1~3 轮发现并修复：takeaway 前缀
 重复（含旧缓存渲染路径）、同类型新选区迟到结果、`Make it.` 必然失败入口、
 `shutdown()` 未失效请求；第 3 轮后的 P3 文案 / i18n 修正未再追加轮次。
+
+## 类大小口径调整与阅读检测服务拆分（2026-12-14）
+
+**背景**：按 AST 统计，项目里有 7 个类超过旧的“约 500 行”约定；其中
+`ReadingQuizService` 约 1088 有效行、47 个方法，混合了出题、判分、调级与落库。
+
+**改动**：
+
+- `AGENT.md` 第 11 条：类大小改为**有效代码行**（去掉空行、纯注释）
+  ≤700；500~700 为观察区，若有两个以上不相关职责或方法数 >30 仍应拆分；
+  超过 700 行必须先拆分再继续加职责。
+- 新增 `services/quiz/generator.py`：`QuizGenerator`，承接两轮出题、题型 /
+  角度抽样、题干避让、题目审核、选项打乱与薄弱技能。
+- 新增 `services/quiz/grader.py`：`QuizGrader` 与 `GradedSubmission`，
+  承接并行盲评 + 讲评、JSON / 缺分数重试、产出题解析与本地证据。
+- 新增 `services/quiz/level_resolver.py`：`LevelResolver` 与
+  `LevelResolution`，承接后验观测、连续证据策略、讲评文案与画像字段合并。
+- `services/quiz/service.py`：`ReadingQuizService` 缩到约 452 有效行 / 16 个
+  方法，保留编排、缓存、第二轮推进、提交、真实文章练习与落库；保留
+  `generate_stage_one` / `generate_stage_two` / `_pick_*` / `_avoid_stems` /
+  `_weak_skills` 门面，旧调用与测试无需改动。
+- `services/quiz/__init__.py`、`services/reading_quiz_service.py` 与
+  `ARCHITECTURE.md` 同步分层说明。
+
+**验证**：`uv run pytest -q` 全量 939 个用例通过；`ruff check` 与
+`ruff format --check` 通过。外部独立静态验收第 1 轮确认无 P0/P1/P2，
+报告见 `verification/VERIFICATION_READING_QUIZ_SPLIT.md`。
+
+**后续**：按同一口径，下一批候选是 `ReviewPage`（约 1088 有效行）、
+`ReadingQuizDialog`（约 937）、`StatsPage`（约 849）。
