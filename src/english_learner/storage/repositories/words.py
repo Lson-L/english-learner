@@ -21,14 +21,14 @@ class WordRepo(_BaseRepo):
         INSERT INTO words (
             lemma, display_form, phonetic, pos, meaning_cn, meaning_en,
             example_en, example_cn, mnemonic, context_sentence, article_id,
-            in_vocabulary, cefr_band, definition_version, status, ease,
-            interval_days, repetitions, due_date,
+            in_vocabulary, cefr_band, definition_version, kind, extra_json,
+            status, ease, interval_days, repetitions, due_date,
             created_at, updated_at
         ) VALUES (
             :lemma, :display_form, :phonetic, :pos, :meaning_cn, :meaning_en,
             :example_en, :example_cn, :mnemonic, :context_sentence, :article_id,
-            :in_vocabulary, :cefr_band, :definition_version, :status, :ease,
-            :interval_days, :repetitions, :due_date,
+            :in_vocabulary, :cefr_band, :definition_version, :kind, :extra_json,
+            :status, :ease, :interval_days, :repetitions, :due_date,
             :created_at, :updated_at
         )
         ON CONFLICT(lemma) DO UPDATE SET
@@ -64,6 +64,16 @@ class WordRepo(_BaseRepo):
             END,
             -- 释义结构版本只升不降：旧请求不应把多义项词条标回旧版。
             definition_version = MAX(words.definition_version, excluded.definition_version),
+            -- 短语类型只升不降：同一 lemma 已经是短语时，不会被单词查词改回 word。
+            kind = CASE
+                WHEN words.kind = 'phrase' THEN 'phrase'
+                ELSE excluded.kind
+            END,
+            -- 短语专属字段：新值非空才覆盖，普通单词查词不会清掉短语信息。
+            extra_json = CASE
+                WHEN excluded.extra_json <> '{}' THEN excluded.extra_json
+                ELSE words.extra_json
+            END,
             updated_at       = excluded.updated_at
     """
 
@@ -73,14 +83,14 @@ class WordRepo(_BaseRepo):
         INSERT INTO words (
             lemma, display_form, phonetic, pos, meaning_cn, meaning_en,
             example_en, example_cn, mnemonic, context_sentence, article_id,
-            in_vocabulary, cefr_band, definition_version, status, ease,
-            interval_days, repetitions, due_date,
+            in_vocabulary, cefr_band, definition_version, kind, extra_json,
+            status, ease, interval_days, repetitions, due_date,
             created_at, updated_at
         ) VALUES (
             :lemma, :display_form, :phonetic, :pos, :meaning_cn, :meaning_en,
             :example_en, :example_cn, :mnemonic, :context_sentence, :article_id,
-            :in_vocabulary, :cefr_band, :definition_version, :status, :ease,
-            :interval_days, :repetitions, :due_date,
+            :in_vocabulary, :cefr_band, :definition_version, :kind, :extra_json,
+            :status, :ease, :interval_days, :repetitions, :due_date,
             :created_at, :updated_at
         )
         ON CONFLICT(lemma) DO NOTHING

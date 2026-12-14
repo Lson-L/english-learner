@@ -235,7 +235,8 @@ class WordPanel(QFrame):
         self._phonetic.setVisible(bool(word.phonetic))
         self._pos.setText(word.pos)
         self._pos.setVisible(bool(word.pos))
-        self._speak_button.setVisible(True)
+        # 有道发音只支持单个单词；短语（防御性场景）不显示喇叭按钮。
+        self._speak_button.setVisible(not word.is_phrase)
         self._meaning_cn.setText(display_meaning_text(word.meaning_cn))
         self._meaning_cn.setVisible(bool(word.meaning_cn))
         self._meaning_en.setText(display_meaning_text(word.meaning_en))

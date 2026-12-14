@@ -15,7 +15,7 @@ from PySide6.QtGui import QTextCharFormat  # noqa: E402
 from PySide6.QtWidgets import QApplication, QCheckBox, QPushButton  # noqa: E402
 
 from english_learner.gui import fonts  # noqa: E402
-from english_learner.gui.i18n import refresh_buttons, set_low_profile  # noqa: E402
+from english_learner.gui.i18n import BUTTON_EN, refresh_buttons, set_low_profile  # noqa: E402
 from english_learner.gui.main_window import MainWindow  # noqa: E402
 from english_learner.gui.pages.settings import SettingsPage  # noqa: E402
 from english_learner.gui.theme import LIGHT_PALETTE, LOW_PROFILE_PALETTE, build_stylesheet  # noqa: E402
@@ -53,6 +53,12 @@ def test_stylesheets_have_no_unresolved_placeholders() -> None:
     for low_profile in (False, True):
         css = build_stylesheet("lexend", low_profile=low_profile)
         assert "__" not in css
+
+
+def test_button_translation_covers_stats_metric_labels() -> None:
+    """统计页累计曲线的指标按钮在低调主题下也要有英文，避免「词汇」漏译。"""
+    assert BUTTON_EN.get("词汇") == "Vocabulary"
+    assert BUTTON_EN.get("新增词汇") == "Vocabulary added"
 
 
 def test_light_stylesheet_keeps_original_colors_and_font() -> None:

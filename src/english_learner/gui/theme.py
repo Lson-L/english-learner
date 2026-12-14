@@ -460,6 +460,24 @@ QFrame#wordPanel {
     border: 1px solid __BORDER__;
     border-radius: 12px;
 }
+/* 选区浮条：比释义卡更轻，按钮透明、只保留强调色文字。 */
+QFrame#selectionToolbar {
+    background: __BG_CARD__;
+    border: 1px solid __BORDER__;
+    border-radius: 10px;
+}
+QPushButton#selectionToolbarButton {
+    background: transparent;
+    border: none;
+    color: __ACCENT__;
+    padding: 6px 14px;
+    font-weight: 600;
+}
+QPushButton#selectionToolbarButton:hover {
+    color: __ACCENT_HOVER__;
+    background: __HOVER_BG__;
+    border-radius: 8px;
+}
 QPushButton#cardCloseButton {
     background: transparent;
     border: none;

@@ -11,7 +11,7 @@ Java 对照：
 - 自动提交模式（isolation_level=None），需要原子性时用 `transaction()` 显式包一层。
 
 迁移：
-- 版本号存在 `PRAGMA user_version` 里，当前 SCHEMA_VERSION = 10；
+- 版本号存在 `PRAGMA user_version` 里，当前 SCHEMA_VERSION = 11；
 - 建表语句全部是 `CREATE ... IF NOT EXISTS`，重复初始化不会报错；
 - v1 → v2：words 增加 mnemonic，review_logs 增加 note/advice，新增 word_forms
   词形缓存表；用 `ALTER TABLE ... ADD COLUMN` 原地升级，旧数据不丢；
@@ -38,6 +38,9 @@ Java 对照：
   review_logs 增加 mode（语境复习，M7.4 使用）；新增 real_texts（真实文章库）、
   real_text_history（供给历史）、content_sources（内置在线源，M7.7 使用）三张表。
   新表由 `CREATE TABLE IF NOT EXISTS` 自动补齐，旧库只加列、不重建表。
+- v10 → v11（PG）：words 增加 kind / extra_json（区分单词与短语）；
+  新增 sentence_notes（按文章缓存的句子解析）。新表自动补齐，旧词条默认
+  kind='word'、extra_json='{}'，无需数据回填。
 """
 
 from __future__ import annotations
@@ -61,13 +64,14 @@ from .repositories import (
     QuizRepo,
     RealTextRepo,
     ReviewRepo,
+    SentenceNoteRepo,
     StatsRepo,
     WeeklyReviewRepo,
     WordRepo,
     WritingAttemptRepo,
 )
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS profile (
@@ -125,6 +129,10 @@ CREATE TABLE IF NOT EXISTS words (
     cefr_band       TEXT    NOT NULL DEFAULT '',
     -- 释义结构版本：0 = 旧版单语境义；2 = 多义项释义
     definition_version INTEGER NOT NULL DEFAULT 0,
+    -- v11：word = 普通单词；phrase = 短语 / 搭配
+    kind            TEXT    NOT NULL DEFAULT 'word',
+    -- 短语专属字段（type / structure / usage / confusables 等）；普通单词为 '{}'
+    extra_json      TEXT    NOT NULL DEFAULT '{}',
     status          TEXT    NOT NULL DEFAULT 'new',
     ease            REAL    NOT NULL DEFAULT 2.5,
     interval_days   INTEGER NOT NULL DEFAULT 0,
@@ -218,6 +226,19 @@ CREATE TABLE IF NOT EXISTS writing_attempts (
     created_at    TEXT    NOT NULL,
     graded_at     TEXT,
     UNIQUE (article_id, position)
+);
+
+-- 句子解析：按文章缓存的按需笔记，不进生词本 / SRS / 统计；
+-- 换文章时随 article_id 级联删除。article_id 允许为空（防御性，正常路径必带）。
+CREATE TABLE IF NOT EXISTS sentence_notes (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    article_id    INTEGER REFERENCES articles(id) ON DELETE CASCADE,
+    sentence_hash TEXT    NOT NULL,
+    sentence      TEXT    NOT NULL,
+    analysis_json TEXT    NOT NULL DEFAULT '{}',
+    version       INTEGER NOT NULL DEFAULT 1,
+    created_at    TEXT    NOT NULL,
+    UNIQUE (article_id, sentence_hash)
 );
 
 -- 等级证据：每次检测的题目级观测 + 后验，供后续检测回放历史。
@@ -349,6 +370,7 @@ CREATE INDEX IF NOT EXISTS idx_level_evidence_time ON level_evidence(observed_at
 CREATE INDEX IF NOT EXISTS idx_level_evidence_quiz ON level_evidence(quiz_id);
 CREATE INDEX IF NOT EXISTS idx_writing_attempts_article ON writing_attempts(article_id);
 CREATE INDEX IF NOT EXISTS idx_writing_attempts_time ON writing_attempts(created_at);
+CREATE INDEX IF NOT EXISTS idx_sentence_notes_article ON sentence_notes(article_id);
 CREATE INDEX IF NOT EXISTS idx_ai_calls_time ON ai_calls(called_at);
 CREATE INDEX IF NOT EXISTS idx_ai_calls_task ON ai_calls(task);
 CREATE INDEX IF NOT EXISTS idx_real_text_history_text ON real_text_history(text_id);
@@ -383,6 +405,7 @@ class Database:
         self._writing: WritingAttemptRepo | None = None
         self._real_texts: RealTextRepo | None = None
         self._content_sources: ContentSourceRepo | None = None
+        self._sentence_notes: SentenceNoteRepo | None = None
         if initialize:
             self.connect()
 
@@ -474,6 +497,12 @@ class Database:
         if version < 10:
             # 查词支持多义项：旧词条保留原释义，version=0 让查词时按需重查。
             self._add_column(conn, "words", "definition_version", "INTEGER NOT NULL DEFAULT 0")
+
+        if version < 11:
+            # PG：旧词条全部是普通单词，不需要数据回填；
+            # sentence_notes 已由上面的 CREATE TABLE IF NOT EXISTS 建好。
+            self._add_column(conn, "words", "kind", "TEXT NOT NULL DEFAULT 'word'")
+            self._add_column(conn, "words", "extra_json", "TEXT NOT NULL DEFAULT '{}'")
 
         # articles.metrics_json 属于 v8 的 M5.3 增量，但 M5.1 已经把 v8 发布出去了
         # （当时还没有这一列），所以不能放进 `version < 8` 分支，否则已经是 v8 的
@@ -607,3 +636,9 @@ class Database:
         if self._content_sources is None:
             self._content_sources = ContentSourceRepo(self)
         return self._content_sources
+
+    @property
+    def sentence_notes(self) -> SentenceNoteRepo:
+        if self._sentence_notes is None:
+            self._sentence_notes = SentenceNoteRepo(self)
+        return self._sentence_notes

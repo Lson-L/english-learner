@@ -48,6 +48,9 @@ BUTTON_EN: dict[str, str] = {
     "调整难度…": "Adjust level…",
     "取消": "Cancel",
     "取消生成": "Cancel",
+    # 选区浮条 / 解析卡
+    "查短语": "Look up phrase",
+    "解析句子": "Explain sentence",
     "取消评分": "Cancel",
     "取消请求": "Cancel",
     "取消测试": "Cancel test",
@@ -55,6 +58,9 @@ BUTTON_EN: dict[str, str] = {
     "加入生词本": "Save word",
     "加入本篇高亮": "Highlight here",
     "已加入生词本": "Saved",
+    # 统计页累计曲线指标按钮（「词汇」也用于首页 / 统计卡）
+    "词汇": "Vocabulary",
+    "新增词汇": "Vocabulary added",
     "重新生成记忆方法": "Regenerate mnemonic",
     "AI 生成记忆方法": "AI mnemonic",
     "按本句重查": "Look up in sentence",

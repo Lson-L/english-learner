@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRect, Signal
+from PySide6.QtCore import QPoint, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QTextBlockFormat, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QFrame, QTextEdit, QWidget
 
@@ -30,6 +30,8 @@ class ArticleView(QTextEdit):
     """正文区域。`word_selected` 的参数：单词、起始偏移、结束偏移、所在句子。"""
 
     word_selected = Signal(str, int, int, str)
+    # 拖选释放：参数 (选中文本, 起点, 终点, 所在句子)；单词选区由页面忽略。
+    selection_released = Signal(str, int, int, str)
     # 点击正文空白 / 其他位置时发出，页面据此收起悬浮释义卡。
     background_clicked = Signal()
 
@@ -115,6 +117,17 @@ class ArticleView(QTextEdit):
         """最近一次取词的矩形（视口坐标）；没有取过词时为 None。"""
         return self._last_word_rect
 
+    def selection_rect(self) -> QRect | None:
+        """当前选区的首尾光标矩形合并（视口坐标）；没有选区时为 None。"""
+        cursor = self.textCursor()
+        if not cursor.hasSelection():
+            return None
+        start_cursor = QTextCursor(self.document())
+        start_cursor.setPosition(cursor.selectionStart())
+        end_cursor = QTextCursor(self.document())
+        end_cursor.setPosition(cursor.selectionEnd())
+        return self.cursorRect(start_cursor).united(self.cursorRect(end_cursor))
+
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt 约定
         # 单击正文任意位置先收起旧卡片；双击会紧接着触发新的查询。
         self.background_clicked.emit()
@@ -125,6 +138,20 @@ class ArticleView(QTextEdit):
         if found is not None:
             self.word_selected.emit(*found)
         super().mouseDoubleClickEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt 约定
+        # 只处理左键拖选；双击释放时选区是单个单词，页面会按 word 忽略。
+        if event.button() == Qt.MouseButton.LeftButton and self.textCursor().hasSelection():
+            cursor = self.textCursor()
+            # QTextCursor.selectedText() 用 U+2029 表示段落分隔，换成空格。
+            text = cursor.selectedText().replace(" ", " ")
+            sentence = extract_sentence(
+                self._plain_text, cursor.selectionStart(), cursor.selectionEnd()
+            )
+            self.selection_released.emit(
+                text, cursor.selectionStart(), cursor.selectionEnd(), sentence
+            )
+        super().mouseReleaseEvent(event)
 
     # ------------------------------------------------------------------ 绘制
     def _apply_line_height(self) -> None:

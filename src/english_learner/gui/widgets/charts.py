@@ -298,7 +298,7 @@ class HeatmapCalendar(_ChartBase):
         if self._low_profile:
             text = f"{day.day} · read {day.articles} · words {day.words} · reviews {day.reviews}"
         else:
-            text = f"{day.day} · 阅读 {day.articles} · 生词 {day.words} · 复习 {day.reviews}"
+            text = f"{day.day} · 阅读 {day.articles} · 新增词汇 {day.words} · 复习 {day.reviews}"
         QToolTip.showText(event.globalPosition().toPoint(), text, self)
         super().mouseMoveEvent(event)
 
@@ -359,7 +359,7 @@ class CumulativeChart(_ChartBase):
     """累计成长曲线：一次只画一条指标，面积填充 + 端点直接标值。"""
 
     METRICS: dict[str, tuple[str, str, int]] = {
-        "words": ("累计生词", "Words learned", 0),
+        "words": ("累计词汇", "Vocabulary", 0),
         "articles": ("累计阅读", "Articles read", 1),
         "reviews": ("累计复习", "Reviews done", 2),
     }
@@ -560,7 +560,7 @@ class DailyActivityChart(_ChartBase):
     def _series(self) -> tuple[tuple[str, int, str], ...]:
         return (
             (self._t("阅读", "Read"), 0, "articles"),
-            (self._t("新增生词", "Words"), 1, "words"),
+            (self._t("新增词汇", "Vocabulary"), 1, "words"),
             (self._t("复习", "Reviews"), 2, "reviews"),
         )
 
@@ -675,7 +675,7 @@ class DailyActivityChart(_ChartBase):
         if self._low_profile:
             text = f"{day.day} · read {day.articles} · words {day.words} · reviews {day.reviews}"
         else:
-            text = f"{day.day} · 阅读 {day.articles} · 生词 {day.words} · 复习 {day.reviews}"
+            text = f"{day.day} · 阅读 {day.articles} · 新增词汇 {day.words} · 复习 {day.reviews}"
         QToolTip.showText(event.globalPosition().toPoint(), text, self)
         super().mouseMoveEvent(event)
 

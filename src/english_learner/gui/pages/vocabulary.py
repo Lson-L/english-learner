@@ -297,6 +297,13 @@ class VocabularyPage(QWidget):
         self._context_label.setWordWrap(True)
         body.addWidget(self._context_label)
 
+        # 短语专属只读信息：结构 / 用法 / 易混搭配（普通单词不显示）。
+        self._phrase_label = QLabel("")
+        self._phrase_label.setObjectName("wordContext")
+        self._phrase_label.setWordWrap(True)
+        self._phrase_label.setVisible(False)
+        body.addWidget(self._phrase_label)
+
         self._source_label = QLabel("")
         self._source_label.setObjectName("muted")
         self._source_label.setWordWrap(True)
@@ -570,8 +577,11 @@ class VocabularyPage(QWidget):
         self._lemma_label.setVisible(bool(self._lemma_label.text()))
         self._phonetic_label.setText(word.phonetic)
         self._phonetic_label.setVisible(bool(word.phonetic))
-        self._pos_label.setText(word.pos)
-        self._pos_label.setVisible(bool(word.pos))
+        self._pos_label.setText("短语" if word.is_phrase else word.pos)
+        self._pos_label.setVisible(bool(self._pos_label.text()))
+        # 短语没有单词发音；只读展示结构 / 用法 / 易混搭配。
+        self._pronounce_button.setVisible(not word.is_phrase)
+        self._render_phrase_extra(word)
 
         # 存储是单行（`1. ... 2. ...`），输入框里按义项换行展示；保存时再压回单行。
         meaning_cn_display = display_meaning_text(word.meaning_cn)
@@ -598,6 +608,28 @@ class VocabularyPage(QWidget):
         )
         self._mnemonic_button.setText("重新生成记忆方法" if word.mnemonic else "AI 生成记忆方法")
         self._render_help_logs(word)
+
+    def _render_phrase_extra(self, word: Word) -> None:
+        """短语详情：只读展示结构 / 用法 / 易混搭配。"""
+        if not word.is_phrase:
+            self._phrase_label.setText("")
+            self._phrase_label.setVisible(False)
+            return
+        extra = word.extra or {}
+        parts: list[str] = []
+        structure = str(extra.get("structure") or "").strip()
+        if structure:
+            parts.append(f"结构：{structure}")
+        usage = str(extra.get("usage") or "").strip()
+        if usage:
+            parts.append(f"用法：{usage}")
+        confusables = [
+            str(item).strip() for item in extra.get("confusables") or [] if str(item).strip()
+        ]
+        if confusables:
+            parts.append("易混：" + "；".join(confusables[:3]))
+        self._phrase_label.setText("\n".join(parts))
+        self._phrase_label.setVisible(bool(parts))
 
     def _render_help_logs(self, word: Word) -> None:
         """展示复习求助记录：用户写的原因 + AI 帮记内容（最新在前）。"""
@@ -631,6 +663,9 @@ class VocabularyPage(QWidget):
         self._selected = None
         self._baseline = None
         self._pronounce_button.setEnabled(False)
+        self._pronounce_button.setVisible(True)
+        self._phrase_label.setText("")
+        self._phrase_label.setVisible(False)
         self._help_log_label.setText("")
         self._detail_scroll.setVisible(False)
         self._detail_placeholder.setVisible(True)

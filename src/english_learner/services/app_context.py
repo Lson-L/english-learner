@@ -26,6 +26,7 @@ from ..storage.repositories import (
     QuizRepo,
     RealTextRepo,
     ReviewRepo,
+    SentenceNoteRepo,
     StatsRepo,
     WeeklyReviewRepo,
     WordRepo,
@@ -43,12 +44,14 @@ from .level_feedback_service import LevelFeedbackService
 from .level_progress import DifficultyHint, LevelProgress, build_level_progress
 from .level_progress import difficulty_hint as build_difficulty_hint
 from .metrics_service import MetricsService
+from .phrase_service import PhraseService
 from .quiz_insights import QuizInsights, QuizInsightsService
 from .readability import ReadabilityThresholds
 from .reading_quiz_service import ReadingQuizService
 from .real_text_library import load_corpus, seed_real_texts, validate_corpus
 from .real_text_supply import RealTextSupplyService
 from .review_help_service import ReviewHelpService
+from .sentence_service import SentenceService
 from .srs import ReviewService
 from .stats_overview import StatsOverview, StatsOverviewService
 from .weekly_review_service import WeeklyReviewService
@@ -155,6 +158,10 @@ class AppContext:
     def content_source_repo(self) -> ContentSourceRepo:
         return self.db.content_sources
 
+    @property
+    def sentence_note_repo(self) -> SentenceNoteRepo:
+        return self.db.sentence_notes
+
     # ------------------------------------------------------------ 启动任务
     def prepare_startup(self) -> None:
         """启动准备（M7.0 / M7.1）：种子 → 弃读结算 → 今日真实文章决策。
@@ -254,6 +261,24 @@ class AppContext:
             self.client(),
             self.word_repo,
             self.stats_repo,
+            memory_provider=memory.build,
+        )
+
+    def phrase_service(self) -> PhraseService:
+        """阅读页短语查询：与查词共用 words 缓存，用 kind='phrase' 区分。"""
+        memory = self.learner_memory_service()
+        return PhraseService(
+            self.client(),
+            self.word_repo,
+            memory_provider=memory.build,
+        )
+
+    def sentence_service(self) -> SentenceService:
+        """阅读页句子解析：按 (文章, 句子哈希) 缓存，不进生词本 / SRS。"""
+        memory = self.learner_memory_service()
+        return SentenceService(
+            self.client(),
+            self.db.sentence_notes,
             memory_provider=memory.build,
         )
 
@@ -361,6 +386,7 @@ class AppContext:
             self.writing_attempt_repo,
             self.real_text_repo,
             self.content_source_repo,
+            self.sentence_note_repo,
         )
 
     # ------------------------------------------------------------ 等级进度

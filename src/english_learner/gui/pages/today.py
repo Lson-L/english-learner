@@ -3,7 +3,7 @@
 M2 的数据口径：
 - 连续学习：`daily_stats` 里连续有活动的天数；
 - 今日待复习：`due_date <= 今天` 且未掌握的词数；
-- 累计生词：`words` 表总数；
+- 累计词汇：`words` 表总数（单词 + 短语）；
 - 今日文章：当天有缓存就显示标题，没有就引导去阅读页生成。
 
 本页不发网络请求：生成文章由阅读页负责，测评由 MainWindow 弹窗负责。
@@ -69,7 +69,7 @@ class TodayPage(QWidget):
         stats.setSpacing(14)
         self._streak_card = StatCard("连续学习", "0 天", "完成一次阅读或复习即算打卡")
         self._due_card = StatCard("今日待复习", "0 词", "到期生词会在这里提醒你")
-        self._words_card = StatCard("累计生词", "0 词", "阅读时标注的单词会自动进入生词本")
+        self._words_card = StatCard("累计词汇", "0 词", "阅读时标注的单词 / 短语会自动进入生词本")
         stats.addWidget(self._streak_card)
         stats.addWidget(self._due_card)
         stats.addWidget(self._words_card)

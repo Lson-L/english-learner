@@ -13,6 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
 from PySide6.QtCore import QRect  # noqa: E402
+from PySide6.QtGui import QTextCursor  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QSplitter  # noqa: E402
 
 from english_learner.gui.pages.reader import ReaderPage  # noqa: E402
@@ -26,6 +27,7 @@ from english_learner.models.entities import (  # noqa: E402
     QuizQuestion,
     ReadingQuiz,
     RealText,
+    SentenceNote,
     Word,
     now_iso,
     today_str,
@@ -35,6 +37,7 @@ from english_learner.services.app_context import AppContext  # noqa: E402
 from english_learner.services.config_store import AIConfig, ConfigStore  # noqa: E402
 from english_learner.services.dictionary_service import (  # noqa: E402
     DictionaryService,
+    LookupResult,
     extract_sentence,
     normalize_lemma,
 )
@@ -1188,3 +1191,305 @@ def test_reader_pronounce_button_uses_shared_player(
     page._panel._speak_button.click()
 
     assert calls == ["habits"]
+
+
+# ------------------------------------------------------- PG2 / PG3：选区与短语
+def _select_text(view: ArticleView, start: int, end: int) -> None:
+    cursor = view.textCursor()
+    cursor.setPosition(start)
+    cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+    view.setTextCursor(cursor)
+
+
+def _make_reader_with_content(db: Database, content: str) -> tuple[ReaderPage, Article]:
+    get_app()
+    article = db.articles.insert(make_article(content=content))
+    context = AppContext(
+        AIConfig(base_url="https://api.example.com/v1", api_key="sk-test", model="test"),
+        ConfigStore(Path("unused.json")),
+        db,
+    )
+    page = ReaderPage(context)
+    page.resize(1000, 700)
+    page.on_activated()
+    return page, article
+
+
+def test_reader_selection_phrase_shows_toolbar_but_word_does_not(db: Database) -> None:
+    page, _ = _make_reader_with_content(db, "Small habits are powerful. People give up too easily.")
+    content = page._article.content
+    start = content.index("give up")
+    _select_text(page._view, start, start + len("give up"))
+    page._view.selection_released.emit("give up", start, start + 7, "People give up too easily.")
+
+    assert page._explain._toolbar.kind == "phrase"
+    assert page._explain._toolbar.isHidden() is False
+
+    # 双击单词：分类结果是 word，不显示工具条。
+    page._explain.dismiss()
+    page._view.selection_released.emit("habits", 6, 12, "Small habits are powerful.")
+    assert page._explain._toolbar.isHidden() is True
+
+
+def test_reader_selection_sentence_starts_explain(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page, _ = _make_reader_with_content(db, "Small habits are powerful and they add up over time.")
+    content = page._article.content
+
+    class FakeSentenceService:
+        def explain(self, article_id, sentence, context="", level="B1", *, force=False):
+            raise AIError("测试结束", "占位")
+
+    monkeypatch.setattr(page._context, "sentence_service", lambda: FakeSentenceService())
+    _select_text(page._view, 0, len(content))
+    page._view.selection_released.emit(content, 0, len(content), content)
+
+    assert page._explain._toolbar.kind == "sentence"
+    assert page._explain._toolbar.isHidden() is False
+
+    page._explain._toolbar._button.click()
+
+    assert page._explain._toolbar.isHidden() is True
+    assert page._explain._panel.isHidden() is False
+    assert "正在解析句子" in page._explain._panel._message.text()
+    assert "正在解析句子" in page._status.text()
+    page._explain.dismiss()
+
+
+def test_sentence_card_renders_and_stale_result_is_ignored(db: Database) -> None:
+    page, _ = _make_reader_with_content(db, "Small habits are powerful and they add up over time.")
+    content = page._article.content
+    note = SentenceNote(
+        # 服务层收到的是 classify_selection 去掉首尾标点后的文本。
+        sentence=content.rstrip(".!?"),
+        analysis={
+            "main_clause": "Small habits are powerful.",
+            "chunks": [
+                {"text": "Small habits", "role": "主语"},
+                {"text": "are", "role": "系动词"},
+                {"text": "powerful", "role": "表语"},
+            ],
+            "grammar_points": [
+                {
+                    "name": "并列句",
+                    "explanation": "and 连接两个分句。",
+                    "pattern": "分句 + and + 分句",
+                    "example": "Rest matters and habits add up.",
+                }
+            ],
+            "literal_translation": "小习惯是有力量的，而且它们会随时间累积。",
+            "natural_translation": "小习惯威力很大，日积月累就会见效。",
+            "takeaway": "可模仿句型：X is powerful and it adds up over time.",
+        },
+        article_id=page._article.id,
+        version=1,
+        created_at=now_iso(),
+    )
+
+    _select_text(page._view, 0, len(content))
+    page._view.selection_released.emit(content, 0, len(content), content)
+    page._explain._on_sentence_ready(note)
+
+    assert page._explain._panel.isHidden() is False
+    sentence_page = page._explain._panel._sentence_page
+    assert sentence_page._main_clause.text().startswith("主干：Small habits")
+    assert "并列句" in sentence_page._grammar.text()
+    assert "自然翻译" in sentence_page._natural.text()
+    # 旧缓存里的 takeaway 自带前缀，渲染端不能重复。
+    assert sentence_page._takeaway.text().count("可模仿句型") == 1
+
+    # 代次不匹配的回调（旧请求）即使内容相同也必须丢弃。
+    page._explain.dismiss()
+    page._view.selection_released.emit(content, 0, len(content), content)
+    page._explain._on_sentence_ready(note, request_id=page._explain._request_seq + 1)
+    assert page._explain._panel.isHidden() is True
+
+    # 收起后迟到的结果不能再把卡片弹回来。
+    page._explain.dismiss()
+    page._explain._on_sentence_ready(note)
+    assert page._explain._panel.isHidden() is True
+
+    # 同类型的新选区也要挡住旧句子结果，不能把 A 的解析渲染到 B 上。
+    other = "Another entirely different sentence for selection."
+    page._view.selection_released.emit(other, 0, len(content), other)
+    page._explain._on_sentence_ready(note)
+    assert page._explain._panel.isHidden() is True
+
+
+def test_stale_phrase_result_for_new_selection_is_ignored(db: Database) -> None:
+    page, _ = _make_reader_with_content(
+        db, "People give up too easily. They look up words every day."
+    )
+    content = page._article.content
+    old = Word(
+        lemma="give up",
+        display_form="give up",
+        pos="phrase",
+        meaning_cn="1. 放弃",
+        kind="phrase",
+        created_at=now_iso(),
+        updated_at=now_iso(),
+    )
+
+    first = content.index("give up")
+    second = content.index("look up")
+    page._view.selection_released.emit("give up", first, first + 7, content)
+    page._view.selection_released.emit("look up", second, second + 7, content)
+    page._explain._on_phrase_ready(LookupResult(word=old, cached=False))
+
+    assert page._explain._panel.isHidden() is True
+    assert page._explain._panel.current_word is None
+
+
+def test_sentence_failure_shows_error_card(db: Database) -> None:
+    page, _ = _make_reader_with_content(db, "Small habits are powerful and they add up over time.")
+    content = page._article.content
+    page._view.selection_released.emit(content, 0, len(content), content)
+
+    page._explain._on_sentence_failed("网络错误，请重试")
+
+    assert page._explain._panel.isHidden() is False
+    assert page._explain._panel._message.text() == "网络错误，请重试"
+    assert "网络错误" in page._status.text()
+
+
+def test_explain_shutdown_discards_queued_result(db: Database) -> None:
+    page, _ = _make_reader_with_content(db, "Small habits are powerful and they add up over time.")
+    content = page._article.content
+    note = SentenceNote(
+        sentence=content.rstrip(".!?"),
+        analysis={"main_clause": "Small habits are powerful."},
+        article_id=page._article.id,
+        version=1,
+        created_at=now_iso(),
+    )
+    page._view.selection_released.emit(content, 0, len(content), content)
+
+    page._explain.shutdown()
+    page._explain._on_sentence_ready(note)
+
+    assert page._explain._panel.isHidden() is True
+    assert page._explain._selection is None
+
+
+def test_reader_invalid_selection_hides_toolbar(db: Database) -> None:
+    page, _ = _make_reader_with_content(db, "Small habits are powerful.")
+    page._view.selection_released.emit("这是中文", 0, 3, "Small habits are powerful.")
+    assert page._explain._toolbar.isHidden() is True
+
+
+def test_phrase_card_and_add_to_vocabulary(db: Database) -> None:
+    page, article = _make_reader_with_content(
+        db, "Small habits are powerful. People give up too easily."
+    )
+    assert article.id is not None
+    phrase = db.words.upsert(
+        Word(
+            lemma="give up",
+            display_form="give up",
+            pos="phrase",
+            meaning_cn="1. 放弃（本句义）",
+            kind="phrase",
+            extra={"type": "phrasal_verb", "structure": "give + up", "usage": "后接动名词"},
+            in_vocabulary=False,
+            due_date=today_str(),
+            created_at=now_iso(),
+            updated_at=now_iso(),
+        )
+    )
+
+    content = page._article.content
+    start = content.index("give up")
+    _select_text(page._view, start, start + len("give up"))
+    page._view.selection_released.emit("give up", start, start + 7, "People give up too easily.")
+    page._explain._on_phrase_ready(LookupResult(word=phrase, cached=False))
+
+    assert page._explain._panel.isHidden() is False
+    assert page._explain._panel._phrase_page._title.text() == "give up"
+    assert page._explain._panel._phrase_page._structure.text() == "结构：give + up"
+
+    page._explain._on_add_requested()
+
+    stored = db.words.get_by_id(phrase.id)
+    assert stored is not None and stored.in_vocabulary is True
+    assert len(db.words.list_highlights(article.id)) == 1
+    assert page._explain._panel._phrase_page._add_button.text() == "已加入生词本"
+    assert "已加入生词本" in page._status.text()
+
+
+def test_esc_dismisses_selection_overlays(db: Database) -> None:
+    page, _ = _make_reader_with_content(db, "People give up too easily.")
+    content = page._article.content
+    start = content.index("give up")
+    _select_text(page._view, start, start + 7)
+    page._view.selection_released.emit("give up", start, start + 7, content)
+    assert page._explain._toolbar.isHidden() is False
+
+    page._close_shortcut.activated.emit()
+
+    assert page._explain._toolbar.isHidden() is True
+    assert page._explain._panel.isHidden() is True
+
+
+def test_start_enrich_skips_phrase(db: Database) -> None:
+    page, _ = _make_reader_with_content(db, "People give up too easily.")
+    phrase = db.words.upsert(
+        Word(
+            lemma="give up",
+            pos="phrase",
+            meaning_cn="1. 放弃",
+            kind="phrase",
+            in_vocabulary=True,
+            due_date=today_str(),
+            created_at=now_iso(),
+            updated_at=now_iso(),
+        )
+    )
+
+    page._start_enrich(phrase.id, "People give up too easily.")
+
+    assert page._enrich_queue == []
+
+
+def test_cancel_phrase_does_not_clear_real_override_marker(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """取消短语查询不能影响并行的文章生成，也不能清掉待写入的 overridden 标记。"""
+    page, _ = _make_reader_with_content(db, "People give up too easily.")
+    page._real_override_ref = "real-article-1"
+    dismissed: list[bool] = []
+    monkeypatch.setattr(page._explain, "busy", lambda: True)
+    monkeypatch.setattr(page._explain, "dismiss", lambda: dismissed.append(True))
+
+    page._on_cancel_clicked()
+
+    assert dismissed == [True]
+    assert page._real_override_ref == "real-article-1"
+
+
+def test_cancel_without_task_keeps_real_override_marker(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page, _ = _make_reader_with_content(db, "People give up too easily.")
+    page._real_override_ref = "real-article-1"
+    monkeypatch.setattr(page._explain, "busy", lambda: False)
+    monkeypatch.setattr(page._slot, "busy", lambda: False)
+
+    page._on_cancel_clicked()
+
+    assert page._real_override_ref == "real-article-1"
+
+
+def test_cancel_main_slot_clears_real_override_marker(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page, _ = _make_reader_with_content(db, "People give up too easily.")
+    page._real_override_ref = "real-article-1"
+    monkeypatch.setattr(page._explain, "busy", lambda: False)
+    monkeypatch.setattr(page._slot, "busy", lambda: True)
+    monkeypatch.setattr(page._slot, "cancel", lambda: False)
+
+    page._on_cancel_clicked()
+
+    assert page._real_override_ref == ""

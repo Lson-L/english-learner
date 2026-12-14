@@ -44,13 +44,17 @@ if TYPE_CHECKING:  # 避免与 assessment_service 循环导入
 # m6-6a：阅读检测出题加入题型池随机抽样、随机设问角度与最近题干避让。
 # m9-1a：查词改为返回义项数组（本句义 + 其它常见义项），预取也附带 1~3 个常见义项。
 # m9-1b：义项编号从圈码 ①② 改为普通 1. 2.，避免字体回退导致大小/基线不一致。
-PROMPT_VERSION = "m9-1b"
+# pg-1：新增短语查询 prompt（PG3）。
+# pg-2：新增句子解析 prompt（PG4）。
+PROMPT_VERSION = "pg-2"
 
 # ------------------------------------------------------------ 学习者记忆
 # 记忆按任务过滤：不同 AI 任务只该看到与自己相关的那几行。
 # 阅读检测不在这里渲染整块，而是把 error_types 并入 `_weak_skills()`。
 MEMORY_TASK_ARTICLE = "article"
 MEMORY_TASK_DICTIONARY = "dictionary"
+MEMORY_TASK_PHRASE = "phrase"
+MEMORY_TASK_SENTENCE = "sentence"
 MEMORY_TASK_REVIEW_HELP = "review_help"
 
 _MEMORY_FIELDS: dict[str, tuple[str, ...]] = {
@@ -65,6 +69,8 @@ _MEMORY_FIELDS: dict[str, tuple[str, ...]] = {
         "backlog",
     ),
     MEMORY_TASK_DICTIONARY: ("level", "errors"),
+    MEMORY_TASK_PHRASE: ("level", "errors"),
+    MEMORY_TASK_SENTENCE: ("level", "errors"),
     MEMORY_TASK_REVIEW_HELP: ("level", "forgotten", "misspelled", "focus"),
 }
 
@@ -1601,6 +1607,143 @@ def build_prefetch_messages(entries: list[tuple[str, str]], level: str) -> list[
     )
     return [
         {"role": "system", "content": PREFETCH_SYSTEM},
+        {"role": "user", "content": user},
+    ]
+
+
+# ---------------------------------------------------------------- 短语查询
+PHRASE_SYSTEM = (
+    "你是一名英汉词典编纂者，擅长结合上下文判断短语、搭配与习语的语境义，"
+    "并指出容易混淆的相邻搭配。你只输出 JSON 对象，不输出解释或代码围栏。"
+)
+
+PHRASE_TYPES: tuple[str, ...] = ("phrasal_verb", "collocation", "idiom", "pattern")
+
+
+def build_phrase_messages(
+    phrase: str,
+    sentence: str,
+    level: str,
+    *,
+    learner_memory: str = "",
+) -> list[dict[str, str]]:
+    """短语 / 搭配查询：必须结合所在句子判断语境义。
+
+    `learner_memory` 非空时提醒模型按学习者等级控制讲解深度；
+    为空时 prompt 保持稳定，便于快照与回归。
+    """
+    memory_block = ""
+    if learner_memory.strip():
+        memory_block = (
+            f"{learner_memory.strip()[:MAX_MEMORY_CHARS]}\n"
+            "讲解时使用学习者当前等级能理解的词汇，必要时点出容易混淆的搭配。\n"
+        )
+    user = (
+        f"短语（文章中出现的形态）：{phrase.strip()}\n"
+        f"所在句子：{sentence.strip() or '（无上下文）'}\n"
+        f"学习者等级：{level}\n"
+        f"{memory_block}\n"
+        "请给出这个短语在本句中的语境义，并说明结构、用法与易混搭配。\n"
+        "JSON 结构：\n"
+        "{\n"
+        '  "phrase": "give up",\n'
+        '  "base_form": "give up",\n'
+        '  "type": "phrasal_verb",\n'
+        '  "phonetic": "/ɡɪv ʌp/",\n'
+        '  "meaning_cn": "1. 放弃（本句义） 2. 让出；交出",\n'
+        '  "meaning_en": "to stop trying; to surrender",\n'
+        '  "structure": "give + up；代词作宾语时放中间：give it up",\n'
+        '  "usage": "后接名词或动名词；正式写作可用 abandon 替代",\n'
+        '  "confusables": ["give in 屈服", "give away 赠送 / 泄露"],\n'
+        '  "example_en": "He gave up smoking last year.",\n'
+        '  "example_cn": "他去年戒烟了。",\n'
+        '  "cefr_band": "B1"\n'
+        "}\n"
+        "要求：\n"
+        "1. 必须结合上下文句子判断语境义，本句义放第一位并标注（本句义）；\n"
+        "2. type 只能是 phrasal_verb / collocation / idiom / pattern；\n"
+        "3. meaning_cn 用 1. 2. 列出 1~3 个义项；meaning_en 用分号列出对应解释；\n"
+        "4. structure 用中文说明组合方式；usage 不超过 60 字；\n"
+        "5. confusables 最多 3 条，每条给出中文区分；\n"
+        "6. example_en 必须体现该短语的典型用法，example_cn 是它的中文翻译；\n"
+        "7. cefr_band 只能是 A2/B1/B2/C1；\n"
+        "8. 只输出 JSON，不要解释、不要代码围栏。"
+    )
+    return [
+        {"role": "system", "content": PHRASE_SYSTEM},
+        {"role": "user", "content": user},
+    ]
+
+
+# ---------------------------------------------------------------- 句子解析
+SENTENCE_SYSTEM = (
+    "你是一名擅长长难句分析的英语语法老师。你会把一个英文句子拆成主干与成分，"
+    "点出最关键的语法点，并给出直译与自然翻译。你只输出 JSON 对象，"
+    "不输出解释或代码围栏。"
+)
+
+
+def build_sentence_messages(
+    sentence: str,
+    context: str,
+    level: str,
+    *,
+    learner_memory: str = "",
+) -> list[dict[str, str]]:
+    """句子解析：主干 / 成分 / 语法点 / 两种翻译 / 可模仿句型。
+
+    `context` 是句子所在段落（可为空），只用于帮助模型判断指代与语境；
+    `learner_memory` 非空时提醒模型按学习者等级控制讲解深度，
+    为空时 prompt 保持稳定，便于快照与回归。
+    """
+    memory_block = ""
+    if learner_memory.strip():
+        memory_block = (
+            f"{learner_memory.strip()[:MAX_MEMORY_CHARS]}\n"
+            "讲解时使用学习者当前等级能理解的词汇，必要时点出他容易卡住的结构。\n"
+        )
+    context_block = ""
+    clean_context = " ".join((context or "").split())
+    if clean_context:
+        context_block = f"所在段落（仅供理解上下文）：{clean_context[:600]}\n"
+
+    user = (
+        f"句子：{sentence.strip()}\n"
+        f"{context_block}"
+        f"学习者等级：{level}\n"
+        f"{memory_block}\n"
+        "请解析这个句子：拆出主干与主要成分，点出对理解本句最有用的语法点，"
+        "再给出直译与自然翻译。\n"
+        "JSON 结构：\n"
+        "{\n"
+        '  "main_clause": "The researchers found that ...",\n'
+        '  "chunks": [\n'
+        '    {"text": "The researchers", "role": "主语"},\n'
+        '    {"text": "found", "role": "谓语"},\n'
+        '    {"text": "that ...", "role": "宾语从句"}\n'
+        "  ],\n"
+        '  "grammar_points": [\n'
+        "    {\n"
+        '      "name": "宾语从句",\n'
+        '      "explanation": "that 引导从句作 found 的宾语，从句使用陈述语序。",\n'
+        '      "pattern": "find that + 主语 + 谓语",\n'
+        '      "example": "The study found that sleep improves memory."\n'
+        "    }\n"
+        "  ],\n"
+        '  "literal_translation": "……",\n'
+        '  "natural_translation": "……",\n'
+        '  "takeaway": "The study found that + 主语 + 谓语 + 其他."\n'
+        "}\n"
+        "要求：\n"
+        "1. chunks 最多 6 段，必须按原句顺序覆盖主干与主要修饰，每段给 text 与 role；\n"
+        "2. grammar_points 最多 3 条，每条 explanation 不超过 60 字；\n"
+        "3. 只讲对理解本句真正有用的语法点，不要罗列整本语法书；没有值得讲的可以给空数组；\n"
+        "4. 直译保留原句结构，自然翻译符合中文表达习惯，两段都要给；\n"
+        "5. takeaway 必须是一条可套用的句型，方便仿写；\n"
+        "6. 只输出 JSON，不要解释、不要 markdown 代码围栏。"
+    )
+    return [
+        {"role": "system", "content": SENTENCE_SYSTEM},
         {"role": "user", "content": user},
     ]
 

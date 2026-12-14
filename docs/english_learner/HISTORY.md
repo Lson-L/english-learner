@@ -1792,3 +1792,154 @@ P2（`quit()` 重启路径未收尾下载线程）、P3（坏缓存永久失败�
 **遗留（P3 观察）**：同一单词下载在途时再次点击静默复用，不显示“正在下载”；
 A→B→A 快速切换时极低概率仍可能有两个旧 worker 争用同一个 `.part`；页面切走
 时不会主动 `stop()` 播放。以上不影响主流程，后续按需处理。
+
+## 词组与语法解析 PG1 ~ PG3（2026-12-14）
+
+**目标**：先落短语闭环——数据库能区分单词 / 短语，阅读页拖选 2~6 个词可查短语、
+缓存、加入生词本，且双击单词链路逐字节不变；句子解析服务留到 PG4。
+
+**改动**：
+
+- `models/entities.py`：`Word` 增加 `kind` / `extra` 与 `is_phrase`；
+  新增 `SentenceNote`（句子解析缓存模型）。
+- `storage/db.py`：`SCHEMA_VERSION` 10 → 11；`words` 增加 `kind` / `extra_json`；
+  新增 `sentence_notes` 表与文章索引；`if version < 11` 分支幂等补列；
+  `Database.sentence_notes` 仓库入口。
+- `storage/repositories/sentence_notes.py`（新增）：`get / upsert / list_all`，
+  `article_id` 为空时用 `IS` 匹配，写入先查后插 / 更新。
+- `storage/repositories/words.py`：upsert / seed 两条 SQL 增加 `kind` / `extra_json`；
+  短语类型只升不降，空 extra 不覆盖已有短语信息。
+- `services/export_service.py`：新增 `sentence_notes` 表标签、顺序、CSV 列与快照；
+  `words` CSV 增加 `kind` / `extra`；构造函数注入 `SentenceNoteRepo`。
+- `services/app_context.py`：新增 `sentence_note_repo` / `phrase_service()`；
+  导出服务注入句子解析仓库。
+- `services/selection.py`（新增）：`Selection`、`normalize_phrase()`、
+  `classify_selection()`、`sentence_digest()`；先句子、再短语、最后单词。
+- `services/prompts.py`：`PROMPT_VERSION = "pg-1"`；新增 `MEMORY_TASK_PHRASE`
+  与 `build_phrase_messages()`（类型 / 语境义 / 结构 / 用法 / 例句 / 易混）。
+- `services/phrase_service.py`（新增）：短语缓存优先、旧版按需重查、
+  已入本不自动覆盖、失败抛 `AIError`、**不写 word_forms**。
+- `gui/widgets/article_view.py`：新增 `selection_released` 信号与
+  `selection_rect()`；左键释放时取选区并把 `U+2029` 换成空格。
+- `gui/widgets/selection_toolbar.py`（新增）：单按钮浮条、选区锚点定位、
+  4 秒自动收起。
+- `gui/widgets/explanation_panel.py`（新增）：短语卡（类型 / 语境义 / 结构 /
+  用法 / 例句 / 易混 / 加入生词本 / 按本句重查）与加载 / 出错状态。
+- `gui/explain_controller.py`（新增）：选区 → 浮条 → 短语查询的编排器；
+  独立 `TaskSlot`，与查词 / 生成槽位互不争用；页面通过窄回调解耦。
+- `gui/pages/reader.py`：接入解释 controller；切文章 / 缩放 / Esc / 单击 /
+  滚动 / 取消 / 关闭窗口都会收起浮层；`_start_enrich()` 增加 `kind == "word"` 守卫。
+- `gui/pages/vocabulary.py`：短语详情显示结构 / 用法 / 易混，隐藏发音按钮。
+- `gui/widgets/word_panel.py`：短语（防御性场景）隐藏发音按钮。
+- `gui/theme.py` / `gui/i18n.py`：浮条 QSS（只用 palette 占位符）与英文按钮文案。
+
+**测试**：新增 `test_english_learner_selection.py`、`test_english_learner_phrase_service.py`、
+`test_english_learner_explanation_panel.py`；扩展 storage / export / reader /
+vocabulary 测试。实际运行全量 `uv run pytest -q` 全部通过；
+`ruff check` 与 `ruff format --check` 通过。
+
+**未做**：PG4 句子解析（句子按钮当前只给状态栏提示）、PG5 复习 / 统计口径收口、
+PG6 语法联动。
+
+**验收**：外部独立静态审查（报告见 `verification/VERIFICATION_PG1-PG3.md`）。
+第 1 轮发现 P2：`_on_cancel_clicked()` 在短语取消分支之前无条件清空
+`_real_override_ref`，并行生成真实文章替换时可能丢失 overridden 标记；
+已将清理移到真正取消主槽位之后，并补三条取消路径的回归测试。
+第 2 轮复验确认 P2 修复且无新 P0/P1/P2，验收通过。
+
+## AGENT.md 精简与开工链路收口（2026-12-14）
+
+**目标**：把 `AGENT.md` 从“CLAUDE.md 全文迁移”整理成只放长期有效约定的
+工程上下文，删除与 PROGRESS / HISTORY 重复的里程碑流水账，并消除新旧计划
+文档之间的开工歧义。
+
+**改动**：
+
+- `AGENT.md`：216 行 → 约 126 行；删除 M0~M8 / M6.x / M7.x 历史状态；
+  保留项目简介、命令、开工协议、文档索引、硬性约定 1~11、测试策略、环境注意；
+  当前状态只保留“唯一看板 / 当前阶段 / 当前计划”三条。
+- 线程规则补充 `TaskSlot`：新代码优先用槽位包装，由槽位统一持有线程、
+  忙闲配对、取消与回收。
+- 开工协议与文档索引：当前计划只指向 `PHRASE_GRAMMAR.md`；
+  `AI_TASKS.md` 标为历史参考，`M7_REAL_TEXT.md` 标为可选排期。
+- `PROGRESS.md`：顶部阅读指南与第 5 节同步，不再从 AI_TASKS / M7 取里程碑。
+- `AI_TASKS.md` / `M7_REAL_TEXT.md`：顶部与正文统一改为历史 / 可选口径，
+  删除“执行以本文为准”“从 M7.0 开始”等旧指令。
+- `PRODUCT.md`：同步当前状态，新增 PG 里程碑行。
+
+**验收**：外部独立静态审查（报告见 `verification/VERIFICATION_AGENT.md`）。
+第 1 轮发现 P2（旧计划可能被当作当前执行依据）与 P3（线程规则未提 TaskSlot）；
+第 2 轮确认修复，但发现 PROGRESS 顶部与两份旧计划正文残留旧口径；
+第 3 轮确认全部消除、验收通过。文档改动未跑测试，仅做静态一致性检查。
+
+## 词组与语法解析 PG4 ~ PG5（2026-12-14）
+
+**目标**：完成句子解析闭环，并把短语进入生词本后的复习 / 统计 / 导出链路收口。
+
+**PG4 句子解析**：
+
+- `services/prompts.py`：`PROMPT_VERSION = "pg-2"`；新增 `MEMORY_TASK_SENTENCE`
+  与 `build_sentence_messages()`（主干 / 成分 / 语法点 / 直译 / 自然翻译 /
+  可模仿句型，限定 `chunks ≤6`、`grammar_points ≤3`）。
+- `services/sentence_service.py`（新增）：`SENTENCE_ANALYSIS_VERSION = 1`；
+  本地校验（≥3 词、≤400 字符、拒绝中文）→ sha1 → 按
+  `(article_id, sentence_hash)` 查 `sentence_notes` → 未命中才调 AI →
+  严格校验必填字段后落库；`SENTENCE_TIMEOUT_SECONDS = 90`，
+  `temperature=0.2`、`max_tokens=15000`、`task="句子解析"`。
+- `services/app_context.py`：新增 `sentence_service()`。
+- `gui/widgets/explanation_panel.py`：新增 `SentencePage` 与
+  `show_sentence()`；`QStackedWidget` 增加句子页。
+- `gui/explain_controller.py`：实现 `_start_sentence_explain()`、
+  `_on_sentence_ready()`、`_on_sentence_failed()`；与短语共用槽位、浮条、
+  定位和取消；新选区到来时先取消旧任务，迟到结果按选区类型丢弃。
+- `models/entities.py`：修正 `SentenceNote.from_row()` 把版本 0 误当成 1 的
+  问题（只应在列为 NULL 时回退 1），保证旧版缓存能触发重解析。
+
+**PG5 生词本 / 复习 / 统计兼容**：
+
+- `gui/pages/review.py`：短语自动回退看词回忆（沿用 `build_spelling_prompt`
+  返回 None）；背面新增只读「结构 / 用法 / 易混」区块；词性显示为「短语」；
+  所有发音入口对短语隐藏，`_pronounce_current()` 增加防御判断。
+- 语境挖空继续由 `context_review.build_context_question()` 对含空格词形返回
+  None，短语不会出语境题。
+- `gui/pages/stats.py` / `gui/pages/today.py` / `gui/widgets/charts.py`：
+  「累计生词」文案改为「累计词汇」，提示明确包含单词与短语；口径仍为
+  `words.in_vocabulary = 1`，不拆分数。
+- `services/stats_overview.py`：同步文案与注释，成就说明改为「累计词汇」。
+- 生词本短语展示、导出 `kind / extra`、`sentence_notes` 均为 PG1 / PG3 已有，
+  本次补回归测试。
+
+**测试**：
+
+- 新增 `tests/test_english_learner_sentence_service.py`：AI 调用参数、缓存命中、
+  按文章隔离、`force` 重解析、版本升级、非法输入、缺字段、JSON 失败、
+  AI 失败不落库、chunks / grammar 截断、学习者记忆注入。
+- `tests/test_english_learner_explanation_panel.py`：句子卡字段、加载、
+  空字段隐藏。
+- `tests/test_english_learner_reader.py`：句子按钮接线、句子卡渲染、
+  迟到结果丢弃、失败卡。
+- `tests/test_english_learner_review_page.py`：短语看词回忆、发音隐藏、
+  背面结构 / 用法 / 易混、语境题回退。
+- `tests/test_english_learner_stats_overview.py`：短语计入累计词汇。
+- 实际运行全量 `uv run pytest -q`（939 个用例）全部通过；
+  `ruff check` 与 `ruff format --check` 通过。
+
+**外部验收后的修正**：
+
+- 句子卡 `takeaway` 前缀重复：prompt 示例改为裸句型，`normalize_takeaway()`
+  在落库前剥掉模型自带前缀；渲染端复用同一函数，旧缓存（version=1）也不会
+  重复显示，无需升版本触发重解析；
+- 同类型新选区的迟到结果：增加请求代次与内容比对双重守卫，旧句子 / 旧短语
+  不会渲染到新选区；`shutdown()` 同时失效代次并清空选区；
+- 2 词 `Make it.` 的死路：句子判定与服务层共用 `MIN_SENTENCE_WORDS = 3`，
+  不再弹出必然失败的「解析句子」；
+- 统计 / 周复盘文案统一为「累计词汇 / 新增词汇」，累计曲线图例与每日活动
+  tooltip 同步；`BUTTON_EN` 补「词汇 / 新增词汇」，低调主题下指标按钮不再漏译。
+
+**未做**：PG6 语法联动（检测错题深链句子解析、周复盘语法统计），属于可选增强，
+需触碰阅读检测契约，等首版真实使用后再排期。
+
+**外部验收**：`verification/VERIFICATION_PG4-PG5.md`。共 3 轮（全量 → 复验 →
+收尾），第 3 轮确认无 P0/P1/P2，验收通过。第 1~3 轮发现并修复：takeaway 前缀
+重复（含旧缓存渲染路径）、同类型新选区迟到结果、`Make it.` 必然失败入口、
+`shutdown()` 未失效请求；第 3 轮后的 P3 文案 / i18n 修正未再追加轮次。

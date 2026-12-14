@@ -66,7 +66,7 @@ logger = logging.getLogger(__name__)
 
 # 累计曲线切换项：key → (中文名, 中文单位, 英文名)。
 _METRIC_INFO: dict[str, tuple[str, str, str]] = {
-    "words": ("生词", "个", "Words"),
+    "words": ("词汇", "个", "Vocabulary"),
     "articles": ("阅读", "篇", "Articles"),
     "reviews": ("复习", "次", "Reviews"),
 }
@@ -183,9 +183,9 @@ class StatsPage(QWidget):
             self._t("有学习记录的天数", "Days with activity"),
         )
         self._words_card = StatCard(
-            self._t("累计生词", "Words"),
+            self._t("累计词汇", "Vocabulary"),
             "0 词",
-            self._t("只统计加入生词本的词", "Saved words only"),
+            self._t("只统计加入生词本的单词与短语", "Saved words & phrases"),
         )
         self._reading_card = StatCard(
             self._t("累计阅读", "Reading"),
@@ -775,8 +775,8 @@ class StatsPage(QWidget):
         reviews = sum(day.reviews for day in overview.daily)
         self._daily_summary.setText(
             self._t(
-                f"阅读 {articles} 篇 · 新增生词 {words} 个 · 复习 {reviews} 次",
-                f"Read {articles} · words {words} · reviews {reviews}",
+                f"阅读 {articles} 篇 · 新增词汇 {words} 个 · 复习 {reviews} 次",
+                f"Read {articles} · vocabulary {words} · reviews {reviews}",
             )
         )
 
@@ -1018,10 +1018,10 @@ class StatsPage(QWidget):
             ),
             (
                 self._words_card,
-                "累计生词",
-                "Words",
-                "只统计加入生词本的词",
-                "Saved words only",
+                "累计词汇",
+                "Vocabulary",
+                "只统计加入生词本的单词与短语",
+                "Saved words & phrases",
             ),
             (
                 self._reading_card,

@@ -39,6 +39,7 @@ from ...services.dictionary_service import LookupResult, normalize_lemma
 from ...services.readability import ReadabilityMetrics, threshold_warnings
 from ...services.reading_quiz_service import UPGRADE_EVIDENCE_REQUIRED
 from ..audio import pronunciation_player
+from ..explain_controller import ExplainController
 from ..level_feedback_dialog import LevelFeedbackDialog
 from ..reading_quiz_dialog import ReadingQuizDialog
 from ..real_text_source_dialog import RealTextSourceDialog
@@ -178,9 +179,21 @@ class ReaderPage(QWidget):
         self._panel.setGraphicsEffect(shadow)
         self._panel.hide()
 
+        # 选区 → 浮条 → 短语卡：独立 controller，避免阅读页承担全部状态。
+        self._explain = ExplainController(
+            self._context,
+            self,
+            self._view,
+            hide_word_card=self._hide_word_card,
+            on_status=lambda message, kind: set_status(self._status, message, kind),
+            on_highlights_changed=self._reload_highlights,
+            on_busy_changed=self._set_busy,
+            parent=self,
+        )
+
         self._close_shortcut = QShortcut(QKeySequence("Escape"), self)
         self._close_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        self._close_shortcut.activated.connect(self._hide_word_card)
+        self._close_shortcut.activated.connect(self._dismiss_overlays)
 
         self._generate_button.setVisible(False)
         self._quiz_button.setEnabled(False)
@@ -210,6 +223,7 @@ class ReaderPage(QWidget):
         article = self._context.article_repo.get_by_date(today_str())
         if article is None:
             self._article = None
+            self._explain.set_article(None)
             self._view.set_article(None)
             self._title_label.setText("今日文章 · 尚未生成")
             self._meta_label.setText("")
@@ -231,6 +245,7 @@ class ReaderPage(QWidget):
     def _load_article(self, article: Article) -> None:
         self._article = article
         self._generation_failed = False
+        self._explain.set_article(article)
         self._view.set_article(article)
         self._reload_highlights()
         self._hide_word_card()
@@ -302,6 +317,10 @@ class ReaderPage(QWidget):
         """
         if word_id is None:
             return
+        # 补全走的是单词查词 prompt；短语没有 mnemonic，不能误入这条链路。
+        word = self._context.word_repo.get_by_id(int(word_id))
+        if word is None or word.kind != "word":
+            return
         if any(item_id == word_id for item_id, _ in self._enrich_queue):
             return
         self._enrich_queue.append((int(word_id), sentence))
@@ -342,6 +361,7 @@ class ReaderPage(QWidget):
             return
 
         self._hide_word_card()
+        self._explain.dismiss()
 
         profile = self._context.profile()
         if profile is None:
@@ -481,6 +501,7 @@ class ReaderPage(QWidget):
             return
 
         self._hide_word_card()
+        self._explain.dismiss()
         dialog = ReadingQuizDialog(self._context, self._article, parent=self)
         dialog.exec()
         if dialog.self_report_cancelled:
@@ -549,6 +570,8 @@ class ReaderPage(QWidget):
             return
         if self._slot.busy():
             return
+        # 双击查词与短语解析卡互斥：先收起解析浮层，避免同屏两张卡。
+        self._explain.dismiss()
 
         lemma = normalize_lemma(word)
         if not lemma:
@@ -718,7 +741,10 @@ class ReaderPage(QWidget):
             item.start_offset == start and item.end_offset == end for item in self._highlights
         )
 
-    def _set_busy(self, busy: bool) -> None:
+    def _set_busy(self, busy: bool = False) -> None:
+        # 查词 / 生成与短语解析共用同一套按钮状态；任一槽位忙都算忙。
+        explain = getattr(self, "_explain", None)
+        busy = self._slot.busy() or (explain.busy() if explain is not None else False)
         has_article = self._article is not None
         self._generate_button.setEnabled(not busy)
         self._quiz_button.setEnabled(
@@ -731,13 +757,19 @@ class ReaderPage(QWidget):
         self._cancel_button.setText("取消")
 
     def _on_cancel_clicked(self) -> None:
-        """取消当前查词/生成：旧请求转入后台自行结束，界面立刻可继续操作。"""
-        # 取消后这次「换回 AI / 换一篇」没有发生，不能把标记留到后续生成。
-        self._real_override_ref = ""
+        """取消当前查词 / 生成 / 短语或句子解析：旧请求转入后台，界面立刻可继续操作。"""
+        # 解析（短语 / 句子）是独立槽位：只取消它，不能影响正在进行的文章生成，
+        # 更不能清掉「换回 AI 文章」待写入的 overridden 标记。
+        if self._explain.busy():
+            self._explain.dismiss()
+            set_status(self._status, "已取消解析请求。", "hint")
+            return
         if not self._slot.busy():
             self._set_busy(False)
             return
 
+        # 取消后这次「换回 AI / 换一篇」没有发生，不能把标记留到后续生成。
+        self._real_override_ref = ""
         phase = self._busy_phase
         if not self._slot.cancel():
             return
@@ -772,6 +804,11 @@ class ReaderPage(QWidget):
         self._position_word_card()
         self._panel.show()
         self._panel.raise_()
+
+    def _dismiss_overlays(self) -> None:
+        """Esc / 离开页面：同时收起释义卡、选区浮条与解析卡。"""
+        self._hide_word_card()
+        self._explain.dismiss()
 
     def _hide_word_card(self) -> None:
         """收起卡片，并让进行中的查词结果作废（避免迟到的结果又弹出来）。
@@ -820,6 +857,8 @@ class ReaderPage(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt 约定
         if getattr(self, "_panel", None) is not None:
             self._hide_word_card()
+        if getattr(self, "_explain", None) is not None:
+            self._explain.resize()
         super().resizeEvent(event)
 
     # ------------------------------------------------------------------ 关闭
@@ -838,4 +877,11 @@ class ReaderPage(QWidget):
                 worker.wait()
                 continue
             remaining = worker
+        explain_worker = self._explain.shutdown(timeout_ms)
+        if explain_worker is not None:
+            if remaining is None:
+                remaining = explain_worker
+            else:
+                # 只能向调用方返回一个“卡住”的线程，其余在这里等完。
+                explain_worker.wait()
         return remaining

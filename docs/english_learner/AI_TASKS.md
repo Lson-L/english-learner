@@ -1,15 +1,20 @@
 # Daily English：AI 学习闭环与等级体验排期（M5 / M6.4~M6.7）
 
-- 最后更新：2026-11-20
-- 状态：**M5.0 ~ M5.5 已完成；M6.1 ~ M6.5 已交付；M6.6 ~ M6.7 待开工**
-- 下一项：**M6.6 强证据升级 + 主客观一致**（第 7 节）；M5.6 可选 P2 与 M4 继续顺延
-- 基线：M6.5 完成，SQLite schema v8，583 passed
-- 执行顺序：M6.4 → M6.5 → M6.6 → M6.7；M5.6 按数据决定，M4 最后
-- 与 M4 的关系：**M5 / M6 优先**；M4（深色模式 / 安装器 / 自动更新）继续作为可选工程项排在最后
+- 最后更新：2026-12-14
+- 状态：**历史排期**。M5.0 ~ M5.5 已完成；M6.1 ~ M6.5 已交付；
+  M6.6 ~ M6.7 已顺延，不再作为当前执行项
+- 下一项：以 `PROGRESS.md` 指向的当前计划为准（当前为 `PHRASE_GRAMMAR.md`）；
+  M5.6 / M4 继续作为可选工程项
+- 基线：M6.5 完成时的历史基线（SQLite schema v8、583 passed）；
+  当前基线以 `PROGRESS.md` 为准
+- 执行顺序：历史顺序为 M6.4 → M6.5 → M6.6 → M6.7；M6.6 / M6.7 已顺延
+- 与 M4 的关系：历史排期中 M5 / M6 优先；M4（深色模式 / 安装器 / 自动更新）
+  继续作为可选工程项
 - 来源：合并自两份 AI 能力提案（原 `AI_LEARNING_LOOP.md` 与 `AI_STRATEGY.md`，
   已于 2026-11-20 清理；需要追溯论证时看 git 历史）
-- **执行以本文为准**，不要再引入第二份 AI 排期文档
-- 阅读时机：开发或排期任何 AI 相关功能前读本文；PROGRESS 看板只放状态
+- **本文只作历史 / 参考排期**；当前执行以 PROGRESS 指向的计划为准，
+  不要再引入第二份 AI 排期文档
+- 阅读时机：排查 M5 / M6 历史决策时读本文；当前进度只看 PROGRESS
 
 ---
 
@@ -70,7 +75,7 @@
 ### 已完成
 
 - 建立本排期文档，两份提案顶部标注状态并互链；
-- 登记 `CLAUDE.md` 与 `PROGRESS.md` 文档索引；
+- 登记 `AGENT.md` 与 `PROGRESS.md` 文档索引；
 - 记录决策：learner memory 走**本地派生**，不建表、不让 AI 压缩
   （理由：0 调用、无漂移、可控、空数据可完全回退）；
 - 记录决策：本项目为**个人自用、不对外分发**，词表许可不作为约束；
@@ -403,7 +408,7 @@ M6.6 动的是判定策略，单独成期并默认关闭；M6.7 收尾文案与�
 - 纯函数单测：无检测 / 无 posterior / 练习模式 / pending 1/2 / 刚降级 /
   空 articles / 词档复习不足 4 次 / C1；
 - 0 新增 AI 调用，不升 schema，不改等级判定与 SRS；
-- offscreen 构造测试；QSS 不单独设 `font-family`（CLAUDE.md 第 9 条）；
+- offscreen 构造测试；QSS 不单独设 `font-family`（AGENT.md 第 9 条）；
 - 全量 pytest + ruff 通过。
 
 **风险**：数字堆成装饰 → 最多 3 条证据，每条都对应一个可行动作
@@ -582,10 +587,11 @@ provider 异常静默退化；`_thresholds_for()` 按 low 收紧 / high 放宽�
 
 ## 10. 每个里程碑的固定收尾
 
-- `uv run pytest -q` 全绿（当前 **678**，只增不减；以开工时实际为准）；
+- `uv run pytest -q` 全绿（用例数以开工时实际为准）；
   `ruff check` 与 `ruff format --check` 通过；
-- `services/` / `storage/` 不 import PySide6；所有 AI 调用走 `gui.workers.TaskWorker`
-  且带 `task` 标签，元数据统一由 `AIClient` 写 `ai_calls`；
+- `services/` / `storage/` 不 import PySide6；所有 AI 调用走
+  `gui.workers.TaskWorker` / `TaskSlot` 且带 `task` 标签，元数据统一由
+  `AIClient` 写 `ai_calls`；
 - prompt 改动同步升 `PROMPT_VERSION`；
 - schema 改动写旧库升级测试，并同步 `export_service` 与导出说明；
 - 更新 `PROGRESS.md` 看板（只放状态），交付细节追加 `HISTORY.md`；
@@ -593,9 +599,10 @@ provider 异常静默退化；`_thresholds_for()` 按 low 收紧 / high 放宽�
 
 ---
 
-## 11. M7 真实文章自动供给（重点排期）
+## 11. M7 真实文章自动供给（历史 / 可选参考）
 
-**执行依据：[M7_REAL_TEXT.md](M7_REAL_TEXT.md)。** 本节只做索引，细节以该文件为准。
+**细节见 [M7_REAL_TEXT.md](M7_REAL_TEXT.md)。** 本节只做历史索引；
+当前执行计划以 `PROGRESS.md` 指向的文档为准。
 
 **目标**：普通用户不需要找文章、判断难度、点「抓取」。App 每次打开时根据最近的
 阅读/检测状态和上一篇真实文章的反馈，自动从本地分级真实文章库选一篇作为今天的
@@ -633,6 +640,6 @@ provider 异常静默退化；`_thresholds_for()` 按 low 收紧 / high 放宽�
 新表 `real_texts`、`real_text_history`、`content_sources`；`config.json` +`real_text` 段。
 全部幂等 `ALTER TABLE ADD COLUMN` / `CREATE TABLE IF NOT EXISTS`，不重建表。
 
-**顺序**：M7.0 ~ M7.4 已完成；下一步 M7.6（内容包导入）或 M7.7（在线源），
-M7.5 可选。一次只做一个里程碑，完成、跑测试、更新文档后停下等确认。
-M6.6 / M6.7 继续顺延。
+**顺序**：M7.0 ~ M7.4 已完成；M7.6（内容包导入）或 M7.7（在线源）为可选，
+M7.5 可选。是否执行以 `PROGRESS.md` 指向的计划为准；一次只做一个里程碑，
+完成、跑测试、更新文档后停下等确认。M6.6 / M6.7 继续顺延。

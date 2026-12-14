@@ -18,10 +18,11 @@ src/english_learner/
 │   └── entities.py             Profile / Article / Word / Highlight / DailyStats /
 │                               ReadingQuiz / WritingAttempt / AICall 等 frozen dataclass
 ├── storage/
-│   ├── db.py                   SQLite 连接、PRAGMA、建表迁移（schema v9）、事务、仓库入口
+│   ├── db.py                   SQLite 连接、PRAGMA、建表迁移（schema v11）、事务、仓库入口
 │   └── repositories/           每表一个仓库模块（纯 SQL），__init__ 统一 re-export：
 │       ├── base.py             共享数据库连接
 │       ├── profile.py / articles.py / words.py / review.py / quizzes.py
+│       ├── sentence_notes.py   句子解析缓存（按文章 + 句子 sha1）
 │       └── real_texts.py / levels.py / writing.py / stats.py
 ├── services/
 │   ├── ai_client.py            OpenAI 兼容客户端；test_connection / complete / complete_json
@@ -31,11 +32,14 @@ src/english_learner/
 │   ├── config_store.py         AIConfig、JSON 配置读写、URL 规范化、Key 脱敏
 │   ├── provider_presets.py     服务商预设
 │   ├── json_utils.py           parse_json_object 三档兜底 + 字段类型转换
-│   ├── prompts.py              全部提示词 + PROMPT_VERSION（当前 "m6-5a"）
+│   ├── prompts.py              全部提示词 + PROMPT_VERSION（当前 "pg-1"）
 │   ├── assessment_bank.py      3 套固定题（A2/B1/B2），默认 B1
 │   ├── assessment_service.py   本地计分、AI 评分、CEFR 回退、手动选级、落库
 │   ├── article_service.py      文章生成、JSON 校验、重试一次、当天缓存、换一篇
 │   ├── dictionary_service.py   lemma 规范化、句子提取、查词缓存、加入生词本、后台补全
+│   ├── selection.py            选区识别：单词 / 短语 / 整句、短语规范化、句子 sha1（纯函数）
+│   ├── phrase_service.py       短语查询与缓存：与查词共用 words 表，kind='phrase'
+│   ├── sentence_service.py     句子解析与缓存：按 (article_id, sha1) 存 sentence_notes，90s 超时
 │   ├── level_feedback_service.py 阅读反馈调级：AI 重新定级 + 软约束重写今日文章
 │   ├── reading_quiz_service.py 兼容门面：re-export quiz 包（保持既有 import 路径）
 │   ├── quiz/                   阅读检测分层：constants / models / parsing / scoring / service
@@ -55,7 +59,7 @@ src/english_learner/
 │   ├── metrics_service.py      学习效果度量：通过率 / 回炉率 / 正确率 / 答对率 / 计划完成 / 趋势（M5.5，纯本地）
 │   ├── quiz_insights.py        检测错因 / 技能 / 难度 / 不知道比例（M8，复用 quiz_calibration）
 │   ├── stats_overview.py       统计页聚合：热力图 / 累计曲线 / 每日活动 / 词档 / 检测趋势 / 复习负载 / 真实文章 / 成就（纯本地）
-│   ├── export_service.py       JSON / CSV 数据导出（十二张表，含 AI 调用记录与回译）
+│   ├── export_service.py       JSON / CSV 数据导出（十六张表，含 AI 调用记录、回译与句子解析）
 │   ├── backup_service.py       启动时每日备份 data.db（SQLite backup API，保留 7 份）
 │   ├── database_transfer.py    整库导出 / 导入（校验 + 暂存 + 启动时替换，导入前备份）
 │   └── review_help_service.py  复习“忘记/模糊”求助：AI 建议 + 更新记忆方法
@@ -64,6 +68,7 @@ src/english_learner/
     ├── theme.py                全局 QSS（含阅读器/释义卡/测评短文样式）
     ├── splash.py               启动遮罩：重依赖导入期间给反馈（只依赖 PySide6 与 theme）
     ├── audio.py                单词发音播放器：共享单例、QMediaPlayer、缓存优先、下载走 TaskSlot
+    ├── explain_controller.py   阅读页选区编排：浮条 / 解析卡 / 短语与句子槽位（窄回调解耦页面）
     ├── workers.py              TaskWorker(QThread) + TaskSlot（单任务槽位）：AI 调用必须走这里；支持协作式取消
     ├── app_restart.py          重启应用（导入数据库后立即生效；开发环境用 -m，打包后拉起 exe）
     ├── onboarding.py           3 步配置向导
@@ -79,21 +84,23 @@ src/english_learner/
     ├── main_window.py          导航 + 页面栈 + AppContext + 首次测评触发
     ├── window_state.py         窗口几何保存 / 恢复（saveGeometry ↔ config.json）
     ├── widgets/
-    │   ├── article_view.py     只读 QTextEdit：双击取词、高亮、17px/1.8 行距
+    │   ├── article_view.py     只读 QTextEdit：双击取词、拖选信号、高亮、17px/1.8 行距
     │   ├── word_panel.py       悬浮释义卡（可滚动/关闭）+ 加入生词本 / 按本句重查 / 发音
+    │   ├── selection_toolbar.py 选区浮条：查短语 / 解析句子，4 秒自动收起
+    │   ├── explanation_panel.py 浮层解析卡：短语页（PG3）/ 句子页（PG4）、加载 / 出错状态
     │   ├── speaker_button.py   发音小喇叭图标按钮（QPainter 自绘，无文字 / 无 emoji）
     │   ├── charts.py           自绘图表：热力图 / 累计曲线 / 堆叠柱 / 分段条 / 折线 / 横条 / 复习负载（跟随主题）
     │   └── achievements.py     成就墙：徽章网格 + 进度条 + 解锁态与解锁日期
     └── pages/
         ├── common.py           Card / PageHeader / StatCard / MetricTile / set_status
-        ├── today.py            今日页：连续天数/到期复习/累计生词/文章状态/测评入口
-        ├── reader.py           阅读页：正文全宽 + 悬浮释义卡、换一篇（弹窗内含调整难度）、阅读完成
+        ├── today.py            今日页：连续天数/到期复习/累计词汇/文章状态/测评入口
+        ├── reader.py           阅读页：正文全宽 + 悬浮释义卡 + 选区短语 / 句子卡、换一篇、阅读完成
         ├── vocabulary.py       生词本页：筛选/搜索/排序/编辑/批量删除/脏检查/求助记录回显
         ├── review.py           复习页：自动编排卡片、每日目标、分批检查点、随时结束（M3.18/M3.19）
         ├── stats.py            统计页：学习效果 + AI 用量 + 热力图 + 累计曲线 + 近 30 天 + 检测趋势 + 错因 + 词汇/负载 + 真实文章 + 成就
         └── settings.py         配置、运行日志、字体、数据位置、JSON/CSV 导出（学习效果与用量已移到统计页）
 
-tests/（共 678 个用例，全部 mock AI、无网络）
+tests/（全部 mock AI、无网络）
 ├── test_english_learner_config.py        配置读写/校验/脱敏
 ├── test_english_learner_ai_client.py     连接测试与错误翻译
 ├── test_english_learner_ai_usage.py      AI 调用仓库汇总/筛选、客户端埋点与重试、AppContext 注入
@@ -110,7 +117,11 @@ tests/（共 678 个用例，全部 mock AI、无网络）
 ├── test_english_learner_level_estimator.py 后验估计：先验/证据/置信度/跳档
 ├── test_english_learner_weekly_review.py 复盘汇总/缓存/建议应用/无数据跳过
 ├── test_english_learner_weekly_review_dialog.py 复盘弹窗：展示/确认改级/取消
-├── test_english_learner_reader.py        lemma/句子提取/查词缓存/高亮/阅读页
+├── test_english_learner_reader.py        lemma/句子提取/查词缓存/高亮/阅读页/选区短语与句子流程
+├── test_english_learner_selection.py     选区分类：单词/短语/整句/非法边界/句子哈希
+├── test_english_learner_phrase_service.py 短语缓存/旧版重查/失败回退/不写 word_forms
+├── test_english_learner_sentence_service.py 句子解析：缓存/哈希/版本/90s 超时/失败路径
+├── test_english_learner_explanation_panel.py 短语卡/句子卡字段/加载/出错/按钮信号（offscreen）
 ├── test_english_learner_srs.py           SM-2 四档调度/易度边界/间隔上限/复习服务落库
 ├── test_english_learner_review_help.py   复习求助：建议解析/记忆方法落库/失败兜底
 ├── test_english_learner_review_help_dialog.py 求助弹窗：快捷原因/AI 建议/跳过
@@ -252,7 +263,7 @@ tests/（共 678 个用例，全部 mock AI、无网络）
   小写偏挤、x-height 偏高，长文阅读很累；
 - 现在内置三款 OFL 字体（`assets/fonts/`），英文外观由 `gui/fonts.py` 的字体链
   统一决定，通过全局 QSS 的 `*` 规则下发 —— **所有页面、所有控件自动生效，
-  新加功能不需要单独设 font-family**（这是硬性约定，见 CLAUDE.md）；
+  新加功能不需要单独设 font-family**（这是硬性约定，见 AGENT.md）；
 - 可在设置页「外观 → 英语字体」切换：**Lexend（默认）** / Literata（衬线）/
   Georgia（系统自带、不打包）/ Inter（界面风）；字体来自 npm 包
   `@expo-google-fonts/*`（本机 Google Fonts / GitHub 都不通，只能走 npmmirror 取 TTF）；
@@ -671,7 +682,7 @@ tests/（共 678 个用例，全部 mock AI、无网络）
   终端却按 UTF-8 解码，中文日志会乱码；cmd / PowerShell 控制台本身已是 UTF-8，
   判断后跳过。文件日志始终 `encoding="utf-8"`；
 - **日志查看器不要设 font-family**：项目约定所有英文外观由 `gui/fonts.py` +
-  全局 QSS 决定（CLAUDE.md 第 9 条），即使是日志窗口也不单独设等宽字体；
+  全局 QSS 决定（AGENT.md 第 9 条），即使是日志窗口也不单独设等宽字体；
 - **导出**：`ai_calls` 是第十一张表；`ExportService` 的构造参数新增
   `ai_calls`（可选，默认 None），旧测试/调用方不传也能工作。M5.4 起
   `writing_attempts` 是第十二张表，同样以可选构造参数注入。
@@ -1272,3 +1283,100 @@ tests/（共 678 个用例，全部 mock AI、无网络）
   `ImportError: could not import module 'PySide6.QtNetwork'`（2026-12-09 踩过）。
   `QtMultimedia.pyd` / `Qt6Multimedia.dll` 随 import 自动收集；
   TLS 插件不需要，QtTextToSpeech 插件也不需要。
+
+## 词组与语法解析（PG1 ~ PG3，schema v11，2026-12-14）
+
+### schema v11：words.kind / extra_json 与 sentence_notes
+
+- `words` 增加 `kind TEXT NOT NULL DEFAULT 'word'`（word / phrase）与
+  `extra_json TEXT NOT NULL DEFAULT '{}'`（短语的 type / structure / usage /
+  confusables）；旧词条不需要回填，迁移只做幂等 `_add_column`；
+- 新增 `sentence_notes`：`(article_id, sentence_hash)` 唯一，`analysis_json`
+  存解析结果，`ON DELETE CASCADE` 随文章删除；`article_id` 允许为空，
+  所以仓库用 `article_id IS ?` 做空值安全匹配，写入走“先查后插 / 更新”，
+  不依赖 `ON CONFLICT`（SQLite 的唯一约束对 NULL 不生效）；
+- `Word.from_row()/to_params()` 映射 `kind` / `extra`（空 extra 统一写 `"{}"`）；
+- 短语与单词共用 `words` 表，不另建 `phrases` 表：否则词形缓存、生词本、
+  导出、SRS 四条链路都会分裂；
+- 导出新增 `sentence_notes` 表，`words` CSV 增加 `kind` / `extra` 列；
+  JSON 快照与 CSV 分表都由 `ExportService` 统一处理。
+
+### 选区识别与解释卡（PG2 / PG3）
+
+- `services/selection.py` 是纯函数：先整句、再短语、最后单词；
+  单词与非法选区不显示浮条，保证双击查词链路不变；
+- `ArticleView.mouseReleaseEvent()` 只在左键且有选区时发
+  `selection_released(text, start, end, sentence)`；`selectedText()` 的
+  `U+2029` 段落分隔会换成空格；`selection_rect()` 提供选区锚点；
+- `gui/widgets/selection_toolbar.py` 只负责浮条展示、定位与 4 秒自动收起；
+- `gui/widgets/explanation_panel.py` 只负责加载 / 出错 / 短语页三种状态；
+- `gui/explain_controller.py` 是这条交互链的编排器：持有独立 `TaskSlot`、
+  选区状态、浮条与解析卡位置；“加入生词本”复用
+  `DictionaryService.add_to_vocabulary()`，不重复实现计数与高亮；
+  页面只通过 `hide_word_card` / `on_status` / `on_highlights_changed`
+  三个窄回调与它协作。
+
+**为什么拆 controller**：阅读页已经承担文章生成、查词卡、预取、补全、
+真实文章横幅与阅读检测入口；再把选区状态、浮层定位和短语请求塞进去，
+`reader.py` 会继续膨胀成上帝类。拆开后阅读页只多 3 处调用点
+（`set_article` / `dismiss` / `shutdown`），新交互可以独立测试。
+
+### 短语查询与缓存（PG3）
+
+- `services/phrase_service.py` 的缓存键是 `normalize_phrase()`（小写、压缩空白），
+  命中 `kind='phrase'` 且 `definition_version >= 1` 直接返回；
+- 旧版缓存只在“还没加入生词本”时自动重查；已入本的短语保留用户改过的释义，
+  卡片提供「按本句重查」；重查失败回退旧释义；
+- 短语**不写 `word_forms`**：词形缓存只服务单个单词；
+- AI 调用统一带 `task="短语查询"`，prompt 版本 `pg-1`，学习者记忆只注入
+  `level + errors`；
+- 加入生词本后短语进入现有 `words` 高亮与 SRS；阅读页的 `_start_enrich()`
+  只处理 `kind == "word"`，短语不会误走单词补全 prompt。
+
+### 句子解析与缓存（PG4）
+
+- `services/sentence_service.py`：`explain(article_id, sentence, context, level)`
+  先压缩空白并做本地校验（至少 3 词、≤400 字符、含英文字母、拒绝中文），
+  再按 `(article_id, sentence_digest(sentence))` 查 `sentence_notes`；
+- 缓存命中且 `version >= SENTENCE_ANALYSIS_VERSION`（当前 1）直接返回，0 token；
+  版本过期或 `force=True` 时重解析，并保留首次写入的 `created_at`；
+- AI 调用 `task="句子解析"`、`temperature=0.2`、`max_tokens=15000`、
+  **`timeout=90s`**；90s 大于客户端 30s 自动重试阈值，超时后不会二次计费；
+- 解析结果先过 `_clean_analysis()`：`main_clause`、`chunks`（≤6，每段
+  text + role）、两种翻译必填，`grammar_points` ≤3；缺关键字段抛 `AIError`，
+  不落库；
+- 句子**只写 `sentence_notes`，不写 `words`**：不进生词本、不进 SRS、
+  不出现在统计里；换文章 / 删除文章时按 `article_id` 级联删除；
+- `gui/widgets/explanation_panel.py` 新增 `SentencePage`（原句 / 主干 / 成分 /
+  语法点 / 直译 / 自然翻译 / 可模仿句型），`ExplanationPanel` 用
+  `QStackedWidget` 在加载 / 出错 / 短语页 / 句子页之间切换；
+- `gui/explain_controller.py` 新增 `_start_sentence_explain()` 与成功 / 失败
+  回调，和短语共用同一个 `TaskSlot`、浮条、定位与取消逻辑；新选区到来时先
+  `cancel()` 旧任务，避免迟到结果渲染到新选区；
+- `TaskSlot.busy()` 在 worker 已结束、成功信号仍在事件队列时会返回 False，
+  单靠取消挡不住这种窄窗口。controller 额外用**请求代次**（新选区 / 收起 /
+  新请求都递增）和**内容比对**（`note.sentence` / `result.word.lemma` 必须
+  匹配当前选区）双重守卫，旧结果直接丢弃，避免旧短语按新选区偏移高亮；
+- `selection.MIN_SENTENCE_WORDS = 3` 与服务层共用：2 个词的 `Make it.`
+  不会再亮出「解析句子」后必然失败，而是按短语处理；
+- `shutdown()` 也会失效请求代次并清空选区，避免关闭瞬间排队的成功信号
+  重新弹出解析卡；
+- prompt 版本升到 `pg-2`，学习者记忆任务 `MEMORY_TASK_SENTENCE` 只注入
+  `level + errors`；`takeaway` 若模型 / 旧缓存自带「可模仿句型：」前缀，
+  `normalize_takeaway()` 会剥掉（新数据落库前、旧缓存渲染时共用），
+  界面只加一次前缀，不需要升版本触发重解析。
+
+### 短语进入生词本 / 复习 / 统计（PG5）
+
+- 生词本页在 PG3 已支持短语：列表用「短语」徽标，详情只读展示结构 / 用法 /
+  易混，隐藏发音按钮；编辑释义仍复用同一个 `_MeaningEdit`；
+- 复习页对短语：
+  - `build_spelling_prompt()` 返回 None，自动回退「看词回忆」；
+  - `context_review.build_context_question()` 对含空格词形返回 None，
+    自动跳过语境挖空；
+  - 背面新增只读区块展示 `extra` 里的结构 / 用法 / 易混（放在答案区，
+    正面不提前露出）；
+  - 发音按钮在所有出现位置都对短语隐藏，`_pronounce_current()` 另有防御判断；
+- 统计与首页文案从「累计生词」改为「累计词汇」，提示明确包含单词与短语；
+  口径仍是 `words.in_vocabulary = 1`，短语与单词一起计数，不单独拆分；
+- 导出在 PG1 已包含 `words.kind / extra` 与 `sentence_notes`，PG5 只补回归测试。

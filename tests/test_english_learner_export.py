@@ -18,6 +18,7 @@ from english_learner.models.entities import (
     QuizQuestion,
     ReadingQuiz,
     RealText,
+    SentenceNote,
     WeeklyReview,
     Word,
     WritingAttempt,
@@ -48,6 +49,7 @@ def make_service(db: Database) -> ExportService:
         db.writing_attempts,
         db.real_texts,
         db.content_sources,
+        db.sentence_notes,
     )
 
 
@@ -73,6 +75,15 @@ def seed(db: Database) -> None:
         )
     )
     assert article.id is not None
+    db.sentence_notes.upsert(
+        SentenceNote(
+            sentence="Small habits are powerful.",
+            analysis={"main_clause": "Small habits are powerful."},
+            article_id=article.id,
+            sentence_hash="digest-small-habits",
+            created_at=now_iso(),
+        )
+    )
     word = db.words.upsert(
         Word(
             lemma="resilient",
@@ -259,6 +270,7 @@ def test_export_json_contains_all_tables(db: Database, tmp_path: Path) -> None:
         "review_logs": 1,
         "daily_stats": 2,
         "reading_quizzes": 1,
+        "sentence_notes": 1,
         "level_evidence": 1,
         "weekly_reviews": 1,
         "ai_calls": 1,
@@ -289,6 +301,8 @@ def test_export_json_contains_all_tables(db: Database, tmp_path: Path) -> None:
     assert data["reading_quizzes"][0]["pending_level"] == "B2"
     assert data["reading_quizzes"][0]["short_answer_score"] == 1
     assert data["reading_quizzes"][0]["questions"][0]["prompt"] == "What is the main idea?"
+    assert data["sentence_notes"][0]["sentence"] == "Small habits are powerful."
+    assert data["sentence_notes"][0]["analysis"]["main_clause"] == "Small habits are powerful."
     assert data["level_evidence"][0]["confidence"] == pytest.approx(0.6)
     assert data["weekly_reviews"][0]["suggested_level"] == "B2"
     assert data["ai_calls"][0]["task"] == "查词"
@@ -363,6 +377,7 @@ def test_export_csv_writes_one_file_per_table(db: Database, tmp_path: Path) -> N
         "review_logs.csv",
         "daily_stats.csv",
         "reading_quizzes.csv",
+        "sentence_notes.csv",
         "level_evidence.csv",
         "weekly_reviews.csv",
         "ai_calls.csv",
@@ -387,6 +402,9 @@ def test_export_csv_writes_one_file_per_table(db: Database, tmp_path: Path) -> N
     assert rows[0]["lemma"] == "resilient"
     assert rows[0]["status"] == "new"
     assert rows[0]["mnemonic"].startswith("re-silient")
+    # v11：单词 / 短语共用 words 表，CSV 必须带 kind 与 extra。
+    assert rows[0]["kind"] == "word"
+    assert rows[0]["extra"] == ""
 
     reviews_rows = list(
         csv.DictReader(io.StringIO((target / "review_logs.csv").read_text(encoding="utf-8-sig")))
@@ -454,7 +472,7 @@ def test_export_empty_database(db: Database, tmp_path: Path) -> None:
     csv_result = service.export_csv(tmp_path / "empty_csv")
     words_text = (tmp_path / "empty_csv" / "words.csv").read_text(encoding="utf-8-sig")
     assert words_text.strip().startswith("id,lemma")
-    assert len(csv_result.files) == 15
+    assert len(csv_result.files) == 16
 
 
 def test_export_csv_directory_is_created(db: Database, tmp_path: Path) -> None:

@@ -1,9 +1,9 @@
 """学习数据导出：JSON 全量备份 / CSV 分表。
 
-导出的数据来自 SQLite 的十五张表：
+导出的数据来自 SQLite 的十六张表：
 `profile` / `articles` / `words` / `word_forms` / `highlights` /
-`review_logs` / `daily_stats` / `reading_quizzes` / `level_evidence` /
-`weekly_reviews` / `ai_calls` / `writing_attempts` /
+`review_logs` / `daily_stats` / `reading_quizzes` / `sentence_notes` /
+`level_evidence` / `weekly_reviews` / `ai_calls` / `writing_attempts` /
 `real_texts` / `real_text_history` / `content_sources`。
 
 设计：
@@ -36,6 +36,7 @@ from ..storage.repositories import (
     QuizRepo,
     RealTextRepo,
     ReviewRepo,
+    SentenceNoteRepo,
     StatsRepo,
     WeeklyReviewRepo,
     WordRepo,
@@ -54,6 +55,7 @@ TABLE_LABELS: dict[str, str] = {
     "review_logs": "复习记录",
     "daily_stats": "打卡天数",
     "reading_quizzes": "阅读检测",
+    "sentence_notes": "句子解析",
     "level_evidence": "等级证据",
     "weekly_reviews": "每周复盘",
     "ai_calls": "AI 调用记录",
@@ -72,6 +74,7 @@ SUMMARY_ORDER: tuple[str, ...] = (
     "word_forms",
     "highlights",
     "reading_quizzes",
+    "sentence_notes",
     "writing_attempts",
     "level_evidence",
     "review_logs",
@@ -129,6 +132,8 @@ CSV_COLUMNS: dict[str, tuple[str, ...]] = {
         "in_vocabulary",
         "cefr_band",
         "definition_version",
+        "kind",
+        "extra",
         "status",
         "ease",
         "interval_days",
@@ -199,6 +204,15 @@ CSV_COLUMNS: dict[str, tuple[str, ...]] = {
         "feedback",
         "created_at",
         "completed_at",
+    ),
+    "sentence_notes": (
+        "id",
+        "article_id",
+        "sentence_hash",
+        "sentence",
+        "analysis",
+        "version",
+        "created_at",
     ),
     "level_evidence": (
         "id",
@@ -342,6 +356,7 @@ class ExportService:
         writing_attempts: WritingAttemptRepo | None = None,
         real_texts: RealTextRepo | None = None,
         content_sources: ContentSourceRepo | None = None,
+        sentence_notes: SentenceNoteRepo | None = None,
     ) -> None:
         self._profiles = profiles
         self._articles = articles
@@ -355,6 +370,7 @@ class ExportService:
         self._writing_attempts = writing_attempts
         self._real_texts = real_texts
         self._content_sources = content_sources
+        self._sentence_notes = sentence_notes
 
     # ------------------------------------------------------------------ 快照
     def snapshot(self) -> dict[str, object]:
@@ -371,6 +387,11 @@ class ExportService:
             "reading_quizzes": [
                 {**asdict(item), "total": item.total} for item in self._quizzes.list_all()
             ],
+            "sentence_notes": (
+                [asdict(item) for item in self._sentence_notes.list_all()]
+                if self._sentence_notes is not None
+                else []
+            ),
             "level_evidence": (
                 [asdict(item) for item in self._evidence.list_all()]
                 if self._evidence is not None

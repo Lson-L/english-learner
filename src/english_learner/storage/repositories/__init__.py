@@ -19,6 +19,7 @@ from .profile import ProfileRepo
 from .quizzes import QuizRepo
 from .real_texts import ContentSourceRepo, RealTextRepo
 from .review import ReviewRepo
+from .sentence_notes import SentenceNoteRepo
 from .stats import AICallRepo, StatsRepo
 from .words import WordRepo
 from .writing import WritingAttemptRepo
@@ -32,6 +33,7 @@ __all__ = [
     "QuizRepo",
     "RealTextRepo",
     "ReviewRepo",
+    "SentenceNoteRepo",
     "StatsRepo",
     "WeeklyReviewRepo",
     "WordRepo",

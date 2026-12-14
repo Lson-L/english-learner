@@ -390,6 +390,13 @@ class ReviewPage(QWidget):
         self._meaning_en_label.setWordWrap(True)
         answer.addWidget(self._meaning_en_label)
 
+        # 短语专属只读信息（结构 / 用法 / 易混）；放在答案区，正面不会提前露出。
+        self._phrase_detail_label = QLabel("")
+        self._phrase_detail_label.setObjectName("reviewContext")
+        self._phrase_detail_label.setWordWrap(True)
+        self._phrase_detail_label.setVisible(False)
+        answer.addWidget(self._phrase_detail_label)
+
         self._mnemonic_label = QLabel("")
         self._mnemonic_label.setObjectName("wordMnemonic")
         self._mnemonic_label.setWordWrap(True)
@@ -695,8 +702,8 @@ class ReviewPage(QWidget):
 
         self._phonetic_label.setText(word.phonetic)
         self._phonetic_label.setVisible(bool(word.phonetic))
-        self._pos_label.setText(word.pos)
-        self._pos_label.setVisible(bool(word.pos))
+        self._pos_label.setText("短语" if word.is_phrase else word.pos)
+        self._pos_label.setVisible(bool(word.pos or word.is_phrase))
         # 默认隐藏，由各题型的“正面 / 翻面”方法按是否露词决定。
         self._pronounce_button.setVisible(False)
 
@@ -709,6 +716,9 @@ class ReviewPage(QWidget):
         self._meaning_cn_label.setVisible(bool(word.meaning_cn))
         self._meaning_en_label.setText(display_meaning_text(word.meaning_en))
         self._meaning_en_label.setVisible(bool(word.meaning_en))
+        phrase_detail = self._phrase_detail_text(word)
+        self._phrase_detail_label.setText(phrase_detail)
+        self._phrase_detail_label.setVisible(bool(phrase_detail))
         self._mnemonic_label.setText(f"记忆方法：{word.mnemonic}" if word.mnemonic else "")
         self._mnemonic_label.setVisible(bool(word.mnemonic))
         self._example_en_label.setText(word.example_en)
@@ -779,7 +789,8 @@ class ReviewPage(QWidget):
         self._lemma_label.setVisible(bool(self._lemma_label.text()))
         self._phonetic_label.setVisible(bool(self._current and self._current.phonetic))
         self._pos_label.setVisible(bool(self._current and self._current.pos))
-        self._pronounce_button.setVisible(self._current is not None)
+        # 短语没有单词发音（有道接口只接受单个单词），直接隐藏按钮。
+        self._pronounce_button.setVisible(self._current is not None and not self._current.is_phrase)
         self._context_label.setVisible(bool(self._current and self._current.context_sentence))
         self._reveal_button.setText("显示答案（空格）")
         self._reveal_button.setVisible(True)
@@ -869,7 +880,7 @@ class ReviewPage(QWidget):
             return
         self._phonetic_label.setVisible(bool(word.phonetic))
         self._pos_label.setVisible(bool(word.pos))
-        self._pronounce_button.setVisible(True)
+        self._pronounce_button.setVisible(not word.is_phrase)
 
     def _available_modes(self) -> list[str]:
         """当前词可用的题型：语境（有题时）/ 看词 / 拼写（能出题时）。"""
@@ -904,7 +915,8 @@ class ReviewPage(QWidget):
     def _pronounce_current(self) -> None:
         """只在按钮可见（单词已露出）时被点击；不会在拼写 / 语境正面泄题。"""
         word = self._current
-        if word is None:
+        if word is None or word.is_phrase:
+            # 短语没有单词发音；防御性拦截，按钮本身也应对短语隐藏。
             return
         pronunciation_player().speak(
             word.display_form or word.lemma,
@@ -1013,7 +1025,7 @@ class ReviewPage(QWidget):
         self._lemma_label.setVisible(bool(self._lemma_label.text()))
         self._phonetic_label.setVisible(bool(word.phonetic))
         self._pos_label.setVisible(bool(word.pos))
-        self._pronounce_button.setVisible(True)
+        self._pronounce_button.setVisible(not word.is_phrase)
         if self._recall_result is None:
             set_status(self._spelling_result, "已跳过输入，按实际记忆程度评分。", "hint")
             self._spelling_result.setVisible(True)
@@ -1061,7 +1073,7 @@ class ReviewPage(QWidget):
         self._lemma_label.setVisible(bool(self._lemma_label.text()))
         self._phonetic_label.setVisible(bool(word.phonetic))
         self._pos_label.setVisible(bool(word.pos))
-        self._pronounce_button.setVisible(True)
+        self._pronounce_button.setVisible(not word.is_phrase)
         self._context_label.setVisible(bool(word.context_sentence))
         self._answer_box.setVisible(True)
         self._rating_bar.setVisible(True)
@@ -1090,6 +1102,26 @@ class ReviewPage(QWidget):
             f"建议评分：{RATING_LABELS[result.suggested_rating]}"
             f"（{result.suggested_rating}），按 1~4 确认"
         )
+
+    @staticmethod
+    def _phrase_detail_text(word: Word) -> str:
+        """短语背面的只读信息：结构 / 用法 / 易混搭配；普通单词返回空串。"""
+        if not word.is_phrase:
+            return ""
+        extra = word.extra or {}
+        lines: list[str] = []
+        structure = str(extra.get("structure") or "").strip()
+        if structure:
+            lines.append(f"结构：{structure}")
+        usage = str(extra.get("usage") or "").strip()
+        if usage:
+            lines.append(f"用法：{usage}")
+        confusables = [
+            str(item).strip() for item in extra.get("confusables") or [] if str(item).strip()
+        ]
+        if confusables:
+            lines.append("易混：" + "；".join(confusables[:3]))
+        return "\n".join(lines)
 
     @staticmethod
     def _answer_display(word: Word) -> str:

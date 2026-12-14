@@ -157,6 +157,33 @@ def test_empty_database_returns_complete_zero_snapshot(tmp_path) -> None:
 
 
 # ------------------------------------------------------------------ 汇总
+def test_phrase_counts_in_vocabulary_totals(tmp_path) -> None:
+    """PG5：累计词汇口径包含短语（kind='phrase' 且已加入生词本）。"""
+    today = date(2026, 11, 24)
+    db = Database(tmp_path / "data.db")
+    try:
+        add_word(db, "alpha")
+        db.words.upsert(
+            Word(
+                lemma="look up",
+                pos="phrase",
+                meaning_cn="查阅",
+                kind="phrase",
+                extra={"type": "phrasal_verb", "structure": "look + up"},
+                in_vocabulary=True,
+                status="new",
+                created_at=now_iso(),
+                updated_at=now_iso(),
+            )
+        )
+        overview = make_service(db, today).build(on=today)
+    finally:
+        db.close()
+
+    assert overview.total_words == 2
+    assert overview.word_status.total == 2
+
+
 def test_totals_streak_and_heatmap_levels(tmp_path) -> None:
     today = date(2026, 11, 24)
     db = Database(tmp_path / "data.db")

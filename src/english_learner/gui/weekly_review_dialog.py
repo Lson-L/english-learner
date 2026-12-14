@@ -173,7 +173,7 @@ class WeeklyReviewDialog(QDialog):
         summary_card.body.addWidget(self._suggestion_label)
         stats = QLabel(
             f"检测 {review.quiz_count} 次 · 复习 {review.review_count} 次 · "
-            f"新增生词 {review.words_added} 个 · 置信度 {review.confidence:.2f}"
+            f"新增词汇 {review.words_added} 个 · 置信度 {review.confidence:.2f}"
         )
         stats.setObjectName("muted")
         stats.setWordWrap(True)

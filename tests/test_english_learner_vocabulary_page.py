@@ -673,3 +673,34 @@ def test_pronounce_button_speaks_selected_word(
     page._pronounce_button.click()
 
     assert calls == ["ALPHA"]
+
+
+def test_phrase_detail_shows_extra_and_hides_pronunciation(db: Database, tmp_path: Path) -> None:
+    """PG3：短语详情显示结构 / 用法 / 易混，并隐藏单词发音按钮。"""
+    get_app()
+    db.words.upsert(
+        make_word(
+            "give up",
+            display_form="give up",
+            pos="phrase",
+            meaning_cn="1. 放弃（本句义）",
+            kind="phrase",
+            extra={
+                "type": "phrasal_verb",
+                "structure": "give + up",
+                "usage": "后接名词或动名词",
+                "confusables": ["give in 屈服", "give away 赠送 / 泄露"],
+            },
+        )
+    )
+
+    page = VocabularyPage(make_context(db, tmp_path))
+    page.on_activated()
+
+    assert page._title_label.text() == "give up"
+    assert page._pos_label.text() == "短语"
+    assert page._pronounce_button.isHidden() is True
+    text = page._phrase_label.text()
+    assert "结构：give + up" in text
+    assert "用法：后接名词或动名词" in text
+    assert "易混：give in 屈服；give away 赠送 / 泄露" in text

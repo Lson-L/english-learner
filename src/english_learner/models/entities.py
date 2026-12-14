@@ -536,6 +536,15 @@ class Word:
     created_at: str = ""
     updated_at: str = ""
     id: int | None = None
+    # v11：word = 普通单词；phrase = 短语 / 搭配（共用查词缓存与生词本）。
+    kind: str = "word"
+    # 短语专属字段（type / base_form / structure / usage / confusables）；
+    # 普通单词为 None，存成 JSON 后是 "{}"。
+    extra: dict[str, Any] | None = None
+
+    @property
+    def is_phrase(self) -> bool:
+        return (self.kind or "word") == "phrase"
 
     @classmethod
     def from_row(cls, row: Any) -> Word:
@@ -562,6 +571,8 @@ class Word:
             due_date=row["due_date"],
             created_at=str(row["created_at"] or ""),
             updated_at=str(row["updated_at"] or ""),
+            kind=str(row["kind"] or "word"),
+            extra=load_json_dict(row["extra_json"]),
         )
 
     def to_params(self) -> dict[str, Any]:
@@ -588,6 +599,52 @@ class Word:
             "due_date": self.due_date,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "kind": self.kind or "word",
+            # 空 extra 统一写 "{}"，与建表默认值一致，避免 NULL 与空串混用。
+            "extra_json": json.dumps(self.extra, ensure_ascii=False) if self.extra else "{}",
+        }
+
+
+@dataclass(frozen=True)
+class SentenceNote:
+    """按文章缓存的句子解析（`sentence_notes` 表）。
+
+    句子解析只做阅读页里的按需笔记：不进生词本、不进 SRS、不参与统计；
+    换文章时随 `article_id` 级联删除。`sentence_hash` 是规范化句子的 sha1，
+    与 `article_id` 组成唯一键，同一句第二次打开直接命中缓存。
+    """
+
+    sentence: str
+    analysis: dict[str, Any] | None = None
+    article_id: int | None = None
+    sentence_hash: str = ""
+    version: int = 1
+    created_at: str = ""
+    id: int | None = None
+
+    @classmethod
+    def from_row(cls, row: Any) -> SentenceNote:
+        return cls(
+            id=int(row["id"]),
+            article_id=int(row["article_id"]) if row["article_id"] is not None else None,
+            sentence_hash=str(row["sentence_hash"] or ""),
+            sentence=str(row["sentence"] or ""),
+            analysis=load_json_dict(row["analysis_json"]),
+            # 只在列为 NULL 时回退 1：0 是合法的“旧版缓存”版本号，
+            # 不能被 `or 1` 折叠成当前版本，否则永远不会触发重解析。
+            version=int(row["version"]) if row["version"] is not None else 1,
+            created_at=str(row["created_at"] or ""),
+        )
+
+    def to_params(self) -> dict[str, Any]:
+        """不含 id：写入时按 (article_id, sentence_hash) 判断插入或更新。"""
+        return {
+            "article_id": self.article_id,
+            "sentence_hash": self.sentence_hash,
+            "sentence": self.sentence,
+            "analysis_json": json.dumps(self.analysis or {}, ensure_ascii=False),
+            "version": int(self.version),
+            "created_at": self.created_at,
         }
 
 

@@ -391,6 +391,65 @@ def test_phrase_word_falls_back_to_recognition(db: Database, tmp_path: Path) -> 
     assert page._word_label.isHidden() is False
 
 
+def test_phrase_card_hides_pronunciation_and_shows_extra(db: Database, tmp_path: Path) -> None:
+    """PG5：短语复习用看词回忆，背面展示结构 / 用法 / 易混，不出现发音按钮。"""
+    get_app()
+    db.words.upsert(
+        make_word(
+            "look up",
+            pos="phrase",
+            meaning_cn="查阅",
+            example_en="Look up the word.",
+            repetitions=5,
+            kind="phrase",
+            extra={
+                "type": "phrasal_verb",
+                "structure": "look + up",
+                "usage": "后接名词或代词",
+                "confusables": ["look for 寻找", "look after 照顾"],
+            },
+        )
+    )
+
+    page = ReviewPage(make_context(db, tmp_path))
+    page.on_activated()
+    page._start_session()
+
+    assert page._current_mode == CARD_RECOGNITION
+    assert page._pos_label.text() == "短语"
+    assert page._pronounce_button.isHidden() is True
+    assert page._spelling_box.isHidden() is True
+    # 背面信息在翻面之前不能露出。
+    assert page._answer_box.isHidden() is True
+    assert "结构：look + up" in page._phrase_detail_label.text()
+
+    page._reveal()
+
+    assert page._answer_box.isHidden() is False
+    assert page._phrase_detail_label.isHidden() is False
+    assert "用法：后接名词或代词" in page._phrase_detail_label.text()
+    assert "易混：look for 寻找；look after 照顾" in page._phrase_detail_label.text()
+    assert page._pronounce_button.isHidden() is True
+
+
+def test_phrase_card_contest_mode_skipped(db: Database, tmp_path: Path) -> None:
+    """PG5：短语没有可靠词形边界，语境挖空题自动回退看词回忆。"""
+    get_app()
+    for lemma in ("alpha", "beta", "gamma", "delta"):
+        db.words.upsert(make_word(lemma))
+    db.words.upsert(
+        make_word("look up", pos="phrase", meaning_cn="查阅", repetitions=0, kind="phrase")
+    )
+
+    page = ReviewPage(make_context(db, tmp_path))
+    page.on_activated()
+    page._start_session()
+
+    phrase_card = next(card for card in page._session if card.word.lemma == "look up")
+    assert phrase_card.mode == CARD_RECOGNITION
+    assert phrase_card.context is None
+
+
 # ---------------------------------------------------------------- 拼写卡片
 def test_spelling_card_shows_prompt_and_hides_word(db: Database, tmp_path: Path) -> None:
     get_app()

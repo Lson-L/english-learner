@@ -15,6 +15,7 @@ from english_learner.models.entities import (
     Profile,
     QuizQuestion,
     ReadingQuiz,
+    SentenceNote,
     Word,
     now_iso,
 )
@@ -83,6 +84,7 @@ def test_initialize_is_idempotent(tmp_path: Path) -> None:
         "daily_stats",
         "reading_quizzes",
         "writing_attempts",
+        "sentence_notes",
         "real_texts",
         "real_text_history",
         "content_sources",
@@ -1307,3 +1309,108 @@ def test_review_log_mode_roundtrip(db: Database) -> None:
 
     logs = db.reviews.list_for_word(word.id)
     assert {log.mode for log in logs} == {"context", "spelling"}
+
+
+# --------------------------------------------------- PG1：word.kind / 句子解析
+def make_sentence_note(article_id: int, **overrides) -> SentenceNote:
+    values = {
+        "sentence": "Small habits are powerful.",
+        "analysis": {"main_clause": "Small habits are powerful."},
+        "article_id": article_id,
+        "sentence_hash": "digest-small-habits",
+        "created_at": now_iso(),
+    }
+    values.update(overrides)
+    return SentenceNote(**values)
+
+
+def test_migrate_v10_adds_phrase_columns_and_sentence_notes(tmp_path: Path) -> None:
+    """v10 旧库升级到 v11：words 补 kind / extra_json，新增 sentence_notes。"""
+    path = tmp_path / "v10.db"
+    db = Database(path)
+    db.words.upsert(make_word())
+    db.close()
+
+    # 模拟 v10：删掉 v11 新增的列与表，再把版本号降回去。
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE words DROP COLUMN kind")
+    conn.execute("ALTER TABLE words DROP COLUMN extra_json")
+    conn.execute("DROP TABLE sentence_notes")
+    conn.execute("PRAGMA user_version = 10")
+    conn.commit()
+    conn.close()
+
+    db = Database(path)
+    try:
+        columns = {str(row["name"]) for row in db.query_all("PRAGMA table_info(words)")}
+        assert {"kind", "extra_json"} <= columns
+        tables = {
+            str(item["name"])
+            for item in db.query_all("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        assert "sentence_notes" in tables
+
+        old = db.words.get_by_lemma("resilient")
+        assert old is not None
+        assert old.kind == "word"
+        assert old.extra is None
+        assert old.meaning_cn == "有韧性的"
+    finally:
+        db.close()
+
+
+def test_phrase_word_roundtrip_keeps_extra(db: Database) -> None:
+    """短语与单词共用 words 表：kind 与 extra 要能落库并按 lemma 读回。"""
+    word = db.words.upsert(
+        Word(
+            lemma="give up",
+            display_form="give up",
+            meaning_cn="1. 放弃（本句义）",
+            kind="phrase",
+            extra={
+                "type": "phrasal_verb",
+                "structure": "give + up",
+                "usage": "后接名词或动名词",
+                "confusables": ["give in 屈服"],
+            },
+            in_vocabulary=True,
+            created_at=now_iso(),
+            updated_at=now_iso(),
+        )
+    )
+
+    stored = db.words.get_by_lemma("give up")
+    assert stored is not None
+    assert stored.id == word.id
+    assert stored.kind == "phrase"
+    assert stored.is_phrase is True
+    assert stored.extra is not None
+    assert stored.extra["type"] == "phrasal_verb"
+    assert stored.extra["confusables"] == ["give in 屈服"]
+
+
+def test_sentence_note_upsert_is_unique_per_article_and_hash(db: Database) -> None:
+    article = db.articles.insert(make_article())
+    assert article.id is not None
+
+    first = db.sentence_notes.upsert(make_sentence_note(article.id))
+    second = db.sentence_notes.upsert(
+        make_sentence_note(article.id, analysis={"main_clause": "新的主干"})
+    )
+
+    assert second.id == first.id
+    assert second.analysis == {"main_clause": "新的主干"}
+    row = db.query_one("SELECT COUNT(*) AS n FROM sentence_notes")
+    assert row is not None and int(row["n"]) == 1
+    assert len(db.sentence_notes.list_all()) == 1
+
+
+def test_sentence_notes_cascade_with_article(db: Database) -> None:
+    article = db.articles.insert(make_article())
+    assert article.id is not None
+    db.sentence_notes.upsert(make_sentence_note(article.id))
+
+    assert db.sentence_notes.get(article.id, "digest-small-habits") is not None
+    assert db.articles.delete_by_date(article.article_date) is True
+    assert db.sentence_notes.get(article.id, "digest-small-habits") is None
+    assert db.sentence_notes.list_all() == []
