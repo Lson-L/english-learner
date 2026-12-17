@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from english_learner.models.entities import Article, Profile, Word, now_iso
 from english_learner.services.ai_client import AIError
 from english_learner.services.article_service import (
+    TOPICS,
     ArticleService,
     GlossaryEntry,
     InvalidArticleError,
@@ -269,13 +271,22 @@ def test_regenerate_changes_topic_and_avoids_old_title(
     service.get_or_create_today(profile, today="2026-11-18")
     service.regenerate_today(profile, today="2026-11-18")
 
-    # 2026-11-18 的轮换主题是 history。
+    # 当天轮换主题按 TOPICS 与日期取模得出，不写死具体主题，池子增删不受影响。
+    expected = TOPICS[date.fromisoformat("2026-11-18").toordinal() % len(TOPICS)]
     first_prompt = fake.messages[0][1]["content"]
     second_prompt = fake.messages[1][1]["content"]
-    assert "主题：history" in first_prompt
-    assert "主题：history" not in second_prompt
+    assert f"主题：{expected}" in first_prompt
+    assert f"主题：{expected}" not in second_prompt
     assert "First" in second_prompt
     assert "切入角度" in second_prompt
+
+
+def test_topics_pool_weights_finance() -> None:
+    """金融经济类主题要占可观比例（用户明确要求比例高一点，且不能被误删）。"""
+    finance = {"economy", "business", "investing", "personal finance", "money"}
+    assert finance <= set(TOPICS)
+    # 5/13 ≈ 38%，下限卡在三分之一。
+    assert len(finance) / len(TOPICS) >= 1 / 3
 
 
 def test_retry_uses_a_different_angle(
@@ -307,7 +318,8 @@ def test_regenerate_follows_user_request(db: Database, profile: Profile) -> None
 
     prompt = fake.messages[1][1]["content"]
     assert "写一篇关于深海生物的文章" in prompt
-    assert "主题：history" not in prompt
+    expected = TOPICS[date.fromisoformat("2026-11-18").toordinal() % len(TOPICS)]
+    assert f"主题：{expected}" not in prompt
     assert "切入角度" not in prompt
 
 

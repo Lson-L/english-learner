@@ -58,15 +58,26 @@ DUE_WORDS_PER_ARTICLE = 5
 ARTICLE_MAX_TOKENS = 15000
 
 # 每天按日期轮换主题，既稳定又不至于天天同一个话题。
+# 金融经济类占 5/12（约 42%，用户明确要求比例高一点）：
+#   economy          宏观经济与日常经济现象（通胀、就业、物价）
+#   business         商业与公司故事（品牌、创业、行业变迁）
+#   investing        投资与金融市场（股票、基金、复利与风险）
+#   personal finance 个人理财（储蓄、预算、消费决策）
+#   money            货币与金融史（钱的演变、银行、央行、金融事件）
+# 五个金融主题交错排在非金融主题之间，避免连续多天都是同一领域。
 TOPICS: tuple[str, ...] = (
     "science",
+    "economy",
     "psychology",
+    "business",
     "history",
+    "investing",
     "technology",
+    "personal finance",
     "health",
+    "money",
     "environment",
     "culture",
-    "travel",
 )
 
 # “换一篇”时随机给模型一个切入角度。

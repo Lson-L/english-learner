@@ -2024,3 +2024,26 @@ PG6 语法联动。
 
 **验证**：`uv run pytest -q` 全量通过（948 个用例）；`ruff check` 与
 `ruff format --check` 通过。
+
+## 每日文章主题池加入金融经济类并加大占比，移除 travel（2026-12-17）
+
+**背景**：用户对金融、经济内容更感兴趣，要求主题池加入相关主题且比例偏高。
+原池 8 个主题（science / psychology / history / technology / health /
+environment / culture / travel）没有任何金融经济类；随后用户要求去掉 travel。
+
+**改动**：
+
+- `services/article_service.py`：`TOPICS` 调整为 12 项——移除 `travel`，新增
+  5 个金融经济类主题：`economy`（宏观经济与日常经济现象）、`business`
+  （商业与公司故事）、`investing`（投资与金融市场）、`personal finance`
+  （个人理财）、`money`（货币与金融史），占比 5/12 ≈ 42%；与非金融主题
+  交错排列，避免连续多天同领域。轮换仍是按日期序号对 `len(TOPICS)` 取模，
+  “换一篇”的随机避开逻辑不变，金融类多占随机备选池的比例属预期效果。
+- `tests/test_english_learner_article.py`：新增
+  `test_topics_pool_weights_finance`，断言 5 个金融主题都在池内且占比
+  ≥ 1/3，防止后续误删；原“换一篇”用例中写死的当日主题（history）改为按
+  `TOPICS[日期序号 % len(TOPICS)]` 动态计算，池子增删主题不再需要改断言。
+
+**验证**：`uv run pytest tests/test_english_learner_article.py -q` 通过
+（41 个用例，含新增 1 个）；`ruff check` 与 `ruff format --check` 通过。
+按测试策略本次为单模块改动，未跑全量。
