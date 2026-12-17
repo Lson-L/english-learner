@@ -192,7 +192,7 @@ class PhraseService:
             phonetic=as_text(data.get("phonetic")),
             pos="phrase",
             meaning_cn=meaning_cn,
-            meaning_en=plain_sense_text(as_text(data.get("meaning_en"))),
+            # m9-2a 起短语义项也不再存英文释义。
             example_en=as_text(data.get("example_en")),
             example_cn=as_text(data.get("example_cn")),
             cefr_band=normalize_cefr_level(data.get("cefr_band")),

@@ -68,7 +68,6 @@ def prefetch_reply() -> str:
                     "phonetic": "/ˌserənˈdɪpəti/",
                     "pos": "n.",
                     "meaning_cn": "意外发现珍奇事物的运气",
-                    "meaning_en": "the chance occurrence of happy discoveries",
                 },
                 {
                     "word": "resilient",
@@ -76,7 +75,6 @@ def prefetch_reply() -> str:
                     "phonetic": "/rɪˈzɪliənt/",
                     "pos": "adj.",
                     "meaning_cn": "有韧性的",
-                    "meaning_en": "able to recover quickly",
                 },
             ]
         },

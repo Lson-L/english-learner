@@ -81,9 +81,6 @@ class PhrasePage(QWidget):
         self._meaning = _label("wordMeaningCn")
         layout.addWidget(self._meaning)
 
-        self._meaning_en = _label("wordMeaningEn")
-        layout.addWidget(self._meaning_en)
-
         line = QFrame()
         line.setObjectName("divider")
         line.setFrameShape(QFrame.Shape.HLine)
@@ -131,8 +128,6 @@ class PhrasePage(QWidget):
         self._phonetic.setVisible(False)
         self._meaning.setText("正在查询短语…")
         self._meaning.setVisible(True)
-        self._meaning_en.setText("")
-        self._meaning_en.setVisible(False)
         for label in (
             self._structure,
             self._usage,
@@ -168,8 +163,6 @@ class PhrasePage(QWidget):
         self._phonetic.setVisible(bool(word.phonetic))
         self._meaning.setText(display_meaning_text(word.meaning_cn))
         self._meaning.setVisible(bool(word.meaning_cn))
-        self._meaning_en.setText(display_meaning_text(word.meaning_en))
-        self._meaning_en.setVisible(bool(word.meaning_en))
 
         structure = str(extra.get("structure") or "")
         self._structure.setText(f"结构：{structure}" if structure else "")

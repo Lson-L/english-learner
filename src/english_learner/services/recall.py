@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from ..models.entities import Word
+from ..models.entities import Word, split_sense_text, strip_sense_mark
 from .srs import (
     RATING_FORGOT,
     RATING_KNOWN,
@@ -120,12 +120,14 @@ def build_spelling_prompt(word: Word) -> SpellingPrompt | None:
         return None
 
     # 优先用 AI 例句；例句没出现目标词时退回文章原句。
+    # 例句库按义项编号串行存储（`1. ... 2. ...`），整串挖空会出现多个空与
+    # 编号，题面没法看：拆成单条后逐条尝试，用第一条能挖空目标的。
     # 两者都无法挖空就只显示释义，宁可不给例句也不泄题。
     sentence = ""
-    for raw in (word.example_en, word.context_sentence):
+    for raw in (*split_sense_text(word.example_en), word.context_sentence):
         masked, count = mask_occurrences(raw, forms)
         if count:
-            sentence = masked
+            sentence = strip_sense_mark(masked)
             break
 
     return SpellingPrompt(

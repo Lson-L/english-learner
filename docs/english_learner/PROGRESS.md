@@ -1,21 +1,25 @@
 # Daily English 开发进度（当前看板）
 
-- 最后更新：2026-12-14
+- 最后更新：2026-12-17
 - 当前阶段：**PG1 ~ PG5 完成**（schema v11：单词 / 短语共用 words 表、
   句子解析缓存表；阅读页拖选查短语 / 解析整句 → 解析卡；
   短语进入生词本与 SRS，句子只做按文章缓存笔记）；
+  另有计划外的查词释义格式改版 **m9-2a**（义项去英文释义、每义项一条短例句，
+  见 HISTORY）；
   此前的 M7.0 ~ M7.4 + M8 + 单词发音、M0 ~ M3.19、M5.0 ~ M5.5、
   M6.1 ~ M6.5 全部完成
 - 下一阶段：**PG6 语法联动（可选）**（执行以 [PHRASE_GRAMMAR.md](PHRASE_GRAMMAR.md)
   为准）；M7.6 内容包导入 / M7.7 在线源为可选；M6.6 / M6.7 顺延，
   M5.6 暂缓，M4 剩余安装器 / 自动更新排最后
-- 当前基线：**全量 `uv run pytest -q` 通过（939 个用例）**（2026-12-14）；
+- 当前基线：**全量 `uv run pytest -q` 通过（946 个用例）**（2026-12-17）；
   SQLite schema **v11**
 - 外部验收：PG1 ~ PG3 已通过独立静态验收（第 2 轮确认无 P0/P1/P2），
   报告见 `verification/VERIFICATION_PG1-PG3.md`；PG4 ~ PG5 已通过独立静态
   验收（第 3 轮确认无 P0/P1/P2），报告见
   `verification/VERIFICATION_PG4-PG5.md`；AGENT.md 精简已通过独立文档验收
-  （第 3 轮确认），报告见 `verification/VERIFICATION_AGENT.md`
+  （第 3 轮确认），报告见 `verification/VERIFICATION_AGENT.md`；查词释义
+  格式改版 m9-2a 已通过独立静态验收（第 2 轮确认无遗留 P0/P1/P2），报告见
+  `verification/VERIFICATION_M9-2A_DEFINITION_FORMAT.md`
 - 产品方向：[PRODUCT.md](PRODUCT.md)
 
 > **文档怎么读（重要，避免污染上下文）**

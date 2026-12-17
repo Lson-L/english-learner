@@ -385,11 +385,6 @@ class ReviewPage(QWidget):
         self._meaning_cn_label.setWordWrap(True)
         answer.addWidget(self._meaning_cn_label)
 
-        self._meaning_en_label = QLabel("")
-        self._meaning_en_label.setObjectName("wordMeaningEn")
-        self._meaning_en_label.setWordWrap(True)
-        answer.addWidget(self._meaning_en_label)
-
         # 短语专属只读信息（结构 / 用法 / 易混）；放在答案区，正面不会提前露出。
         self._phrase_detail_label = QLabel("")
         self._phrase_detail_label.setObjectName("reviewContext")
@@ -714,16 +709,15 @@ class ReviewPage(QWidget):
 
         self._meaning_cn_label.setText(display_meaning_text(word.meaning_cn))
         self._meaning_cn_label.setVisible(bool(word.meaning_cn))
-        self._meaning_en_label.setText(display_meaning_text(word.meaning_en))
-        self._meaning_en_label.setVisible(bool(word.meaning_en))
         phrase_detail = self._phrase_detail_text(word)
         self._phrase_detail_label.setText(phrase_detail)
         self._phrase_detail_label.setVisible(bool(phrase_detail))
         self._mnemonic_label.setText(f"记忆方法：{word.mnemonic}" if word.mnemonic else "")
         self._mnemonic_label.setVisible(bool(word.mnemonic))
-        self._example_en_label.setText(word.example_en)
+        # 例句按义项编号串行存储（`1. ... 2. ...`），展示时拆成每条一行。
+        self._example_en_label.setText(display_meaning_text(word.example_en))
         self._example_en_label.setVisible(bool(word.example_en))
-        self._example_cn_label.setText(word.example_cn)
+        self._example_cn_label.setText(display_meaning_text(word.example_cn))
         self._example_cn_label.setVisible(bool(word.example_cn))
 
         self._answer_box.setVisible(False)

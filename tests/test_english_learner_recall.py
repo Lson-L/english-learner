@@ -142,6 +142,21 @@ def test_build_prompt_falls_back_to_context_sentence() -> None:
     assert prompt.masked_sentence == f"We {MASK} it."
 
 
+def test_build_prompt_picks_one_numbered_example_and_strips_mark() -> None:
+    """例句按义项编号串行存储：只挖第一条能对上的，并剥掉 `1. ` 编号。"""
+    prompt = build_spelling_prompt(
+        make_word(
+            example_en=(
+                "1. Nothing to see here. 2. We should preserve the forest. "
+                "3. The jam preserves well."
+            )
+        )
+    )
+
+    assert prompt is not None
+    assert prompt.masked_sentence == f"We should {MASK} the forest."
+
+
 def test_build_prompt_hides_sentence_that_cannot_be_masked() -> None:
     prompt = build_spelling_prompt(
         make_word(example_en="Nothing to see here.", context_sentence="")

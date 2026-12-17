@@ -29,6 +29,7 @@ from ..services.app_context import AppContext
 from ..services.review_help_service import ReviewHelpResult, ReviewHelpService
 from ..services.srs import RATING_VAGUE
 from .i18n import refresh_buttons
+from .meaning_text import display_meaning_text
 from .pages.common import set_status
 from .widgets import busy_progress_bar
 from .workers import TaskSlot, TaskWorker
@@ -258,7 +259,7 @@ class ReviewHelpDialog(QDialog):
             form.setObjectName("wordPhonetic")
             box.addWidget(form)
 
-        meaning = QLabel("；".join(part for part in (word.meaning_cn, word.meaning_en) if part))
+        meaning = QLabel(display_meaning_text(word.meaning_cn))
         meaning.setObjectName("wordMeaningCn")
         meaning.setWordWrap(True)
         box.addWidget(meaning)

@@ -90,9 +90,6 @@ class WordPanel(QFrame):
         self._meaning_cn = _label("wordMeaningCn")
         detail.addWidget(self._meaning_cn)
 
-        self._meaning_en = _label("wordMeaningEn")
-        detail.addWidget(self._meaning_en)
-
         line = QFrame()
         line.setObjectName("divider")
         line.setFrameShape(QFrame.Shape.HLine)
@@ -169,7 +166,6 @@ class WordPanel(QFrame):
         self._phonetic.setText("")
         self._pos.setText("")
         self._meaning_cn.setText("正在查询…")
-        self._meaning_en.setText("")
         self._example_en.setText("")
         self._example_cn.setText("")
         self._context.setText("")
@@ -239,11 +235,10 @@ class WordPanel(QFrame):
         self._speak_button.setVisible(not word.is_phrase)
         self._meaning_cn.setText(display_meaning_text(word.meaning_cn))
         self._meaning_cn.setVisible(bool(word.meaning_cn))
-        self._meaning_en.setText(display_meaning_text(word.meaning_en))
-        self._meaning_en.setVisible(bool(word.meaning_en))
-        self._example_en.setText(word.example_en)
+        # 例句按义项编号串行存储（`1. ... 2. ...`），展示时拆成每条一行。
+        self._example_en.setText(display_meaning_text(word.example_en))
         self._example_en.setVisible(bool(word.example_en))
-        self._example_cn.setText(word.example_cn)
+        self._example_cn.setText(display_meaning_text(word.example_cn))
         self._example_cn.setVisible(bool(word.example_cn))
 
         context = sentence or word.context_sentence
@@ -264,7 +259,6 @@ class WordPanel(QFrame):
         self._phonetic.setText("")
         self._pos.setText("")
         self._meaning_cn.setText(message)
-        self._meaning_en.setText("")
         self._example_en.setText("")
         self._example_cn.setText("")
         self._context.setText("")

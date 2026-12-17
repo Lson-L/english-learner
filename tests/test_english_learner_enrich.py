@@ -65,10 +65,15 @@ def full_reply(*, lemma: str = "serendipity") -> str:
             "display_form": "Serendipity",
             "phonetic": "/ˌserənˈdɪpəti/",
             "pos": "n.",
-            "meaning_cn": "意外发现珍奇事物的运气（在本句中指“好运气”）",
-            "meaning_en": "the chance occurrence of happy discoveries",
-            "example_en": "Finding that cafe was pure serendipity.",
-            "example_cn": "发现那家咖啡馆纯属意外之喜。",
+            "meanings": [
+                {
+                    "pos": "n.",
+                    "meaning_cn": "意外发现珍奇事物的运气",
+                    "example_en": "Finding that cafe was pure serendipity.",
+                    "example_cn": "发现那家咖啡馆纯属意外之喜。",
+                    "in_context": True,
+                }
+            ],
             "cefr_band": "C1",
             "mnemonic": "serendipity：想象在旧书店随手一抽，正好翻到想找的那一页。",
         },
@@ -145,7 +150,7 @@ def test_enrich_upgrades_short_entry_like_double_click(db: Database) -> None:
     assert updated is not None
     assert updated.example_en == "Finding that cafe was pure serendipity."
     assert updated.mnemonic.startswith("serendipity：")
-    assert updated.meaning_cn.startswith("意外发现")
+    assert updated.meaning_cn == "n. 意外发现珍奇事物的运气"
     assert updated.cefr_band == "C1"
     assert updated.context_sentence == SENTENCE
     # 词条身份与学习状态保持不变。

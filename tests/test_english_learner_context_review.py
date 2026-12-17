@@ -104,6 +104,30 @@ def test_build_context_question_falls_back_to_example_sentence() -> None:
     assert "sleeping" in question.masked_sentence
 
 
+def test_build_context_question_masks_one_numbered_example_without_mark() -> None:
+    """例句库按义项编号串行存储（m9-2a）：只挖一条，题面不带 `N. ` 编号。"""
+    word = make_word(
+        1,
+        "cat",
+        example="1. Nothing here. 2. A cat is sleeping. 3. Cats were wild.",
+    )
+    pool = [word] + [make_word(index, name) for index, name in enumerate(("dog", "fox", "owl"), 2)]
+
+    question = build_context_question(word, pool, seed=3)
+
+    assert question is not None
+    assert question.masked_sentence == "A ____ is sleeping."
+    assert question.sentence == "A cat is sleeping."
+
+
+def test_build_context_question_returns_none_when_no_example_masks() -> None:
+    """context 为空且每条例句都挖不到目标词时，返回 None 回退看词回忆。"""
+    word = make_word(1, "cat", example="1. Nothing here. 2. Still nothing much.")
+    pool = [word] + [make_word(index, name) for index, name in enumerate(("dog", "fox", "owl"), 2)]
+
+    assert build_context_question(word, pool, seed=3) is None
+
+
 def test_build_context_question_skips_phrases_and_missing_sentences() -> None:
     phrase = make_word(1, "look up", context="Look up the word in a dictionary.")
     pool = [phrase] + [

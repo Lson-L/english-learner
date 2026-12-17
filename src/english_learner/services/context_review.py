@@ -20,7 +20,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from ..models.entities import Word
+from ..models.entities import Word, split_sense_text, strip_sense_mark
 from .recall import accepted_forms, mask_occurrences
 
 DISTRACTOR_COUNT = 3
@@ -57,19 +57,27 @@ def build_context_question(
     seed: int = 0,
 ) -> ContextQuestion | None:
     """生成一道语境识别题；数据不足时返回 None（调用方回退看词回忆）。"""
-    sentence = str(word.context_sentence or "").strip()
-    if not sentence:
-        sentence = str(word.example_en or "").strip()
-    if not sentence:
-        return None
-
     forms = accepted_forms(word)
     if not forms or any(" " in form for form in forms):
         # 短语没有可靠的“词形”边界，硬挖空容易出错，直接回退。
         return None
-    masked, count = mask_occurrences(sentence, forms)
-    if count <= 0:
-        return None
+
+    sentence = str(word.context_sentence or "").strip()
+    if sentence:
+        masked, count = mask_occurrences(sentence, forms)
+        if count <= 0:
+            return None
+    else:
+        # 例句库按义项编号串行存储（`1. ... 2. ...`），整串挖空会出现多个空
+        # 与编号前缀：拆成单条后取第一条能挖到目标词的，并剥掉行首编号。
+        for raw in split_sense_text(word.example_en):
+            candidate, count = mask_occurrences(raw, forms)
+            if count > 0:
+                sentence = strip_sense_mark(raw)
+                masked = strip_sense_mark(candidate)
+                break
+        else:
+            return None
 
     answer = _candidate_label(word)
     if not answer:

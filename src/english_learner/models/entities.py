@@ -506,6 +506,31 @@ def plain_sense_text(text: str) -> str:
     return value
 
 
+# 匹配义项编号前的空白：`... 2. ...` 处拆开（与 gui.meaning_text 展示同一条规则）。
+_SENSE_SPLIT_RE = re.compile(r"\s+(?=\d+\.\s)")
+
+
+def split_sense_text(text: str) -> tuple[str, ...]:
+    """把单行多义项文本按 `1. 2. 3.` 编号拆成各义项（编号保留在段首）。
+
+    存储口径是单行 `1. ... 2. ...`；需要逐项处理（如拼写题逐条例句挖空）时
+    用它展开，单项文本原样返回。
+    """
+    value = plain_sense_text(text or "").strip()
+    if not value:
+        return ()
+    return tuple(part.strip() for part in _SENSE_SPLIT_RE.split(value) if part.strip())
+
+
+# 匹配段首的义项编号：`1. The cat lay...` → `The cat lay...`。
+_SENSE_MARK_RE = re.compile(r"^\d+\.\s+")
+
+
+def strip_sense_mark(text: str) -> str:
+    """去掉文本开头的义项编号，供题面 / prompt 使用（单项内容不带编号）。"""
+    return _SENSE_MARK_RE.sub("", (text or "").strip())
+
+
 @dataclass(frozen=True)
 class Word:
     """生词本条目，同时充当查词缓存（lemma 唯一，大小写不敏感）。"""

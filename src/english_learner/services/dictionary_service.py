@@ -63,10 +63,11 @@ ENRICH_TIMEOUT_SECONDS = 45.0
 # 句子边界：英文句末标点 + 换行。分号、逗号不作为边界，避免把句子切得太碎。
 _SENTENCE_DELIMITERS = ".!?\n"
 
-# 查词释义结构版本：0 = 旧版只有单条语境义；2 = 本句义 + 其它常见义项。
+# 查词释义结构版本：0 = 旧版只有单条语境义；2 = 本句义 + 其它常见义项（带英文释义）；
+# 3 = 义项去掉英文释义，每个义项改配一条 en+cn 短例句（例句按义项编号串行存储）。
 # 命中旧版缓存时（仅限还没加入生词本的缓存词条）自动重查一次，
 # 已入生词本的词条保留用户可能编辑过的释义，只在卡片上提供“按本句重查”。
-DEFINITION_VERSION = 2
+DEFINITION_VERSION = 3
 
 # 多义项最多展示 5 条，再多卡片会显得臃肿。
 _MAX_SENSES = 5
@@ -139,56 +140,67 @@ def _as_bool(value: object) -> bool:
     return bool(value)
 
 
-def format_meanings(data: dict[str, object]) -> tuple[str, str]:
-    """把 AI 的 `meanings` 数组格式化成 ①②③ 文本。
+def format_meanings(data: dict[str, object]) -> tuple[str, str, str]:
+    """把 AI 的 `meanings` 数组格式化成（中文义项, 英文例句, 例句中文翻译）。
 
-    旧格式（只有 `meaning_cn` / `meaning_en` 两个字段）原样返回，保证
-    历史假数据与旧模型输出仍然可用。多义项时本句义固定放第一位，
-    并在中文义项后标注“（本句义）”。
+    三个返回值都保持单行存储口径：义项与例句用 `1. 2. 3.` 编号串联，
+    界面展示时再按编号拆行。第 N 条例句对应第 N 个义项；多义项时本句义
+    固定放第一位，并在中文义项后标注“（本句义）”。
+
+    旧格式（只有顶层 `meaning_cn` / `example_en` 等字段）原样返回，保证
+    历史假数据与旧模型输出仍然可用；旧格式里每个义项的英文释义
+    （meaning_en）已从产品中移除，不再解析、不再落库。
     """
     raw = data.get("meanings")
-    senses: list[tuple[str, str, str, bool]] = []
+    senses: list[tuple[str, str, str, str, bool]] = []
     if isinstance(raw, list):
         for item in raw:
             if not isinstance(item, dict):
                 continue
             meaning_cn = as_text(item.get("meaning_cn"))
-            meaning_en = as_text(item.get("meaning_en"))
-            if not meaning_cn and not meaning_en:
+            if not meaning_cn:
                 continue
             senses.append(
                 (
                     as_text(item.get("pos")),
                     meaning_cn,
-                    meaning_en,
+                    as_text(item.get("example_en")),
+                    as_text(item.get("example_cn")),
                     _as_bool(item.get("in_context")),
                 )
             )
     if not senses:
-        return plain_sense_text(as_text(data.get("meaning_cn"))), plain_sense_text(
-            as_text(data.get("meaning_en"))
+        return (
+            plain_sense_text(as_text(data.get("meaning_cn"))),
+            " ".join(as_text(data.get("example_en")).split()),
+            " ".join(as_text(data.get("example_cn")).split()),
         )
 
     # 本句义放最前：不依赖模型是否严格按顺序输出。
-    senses.sort(key=lambda sense: not sense[3])
+    senses.sort(key=lambda sense: not sense[4])
     multiple = len(senses) > 1
     cn_parts: list[str] = []
-    en_parts: list[str] = []
-    for index, (pos, meaning_cn, meaning_en, in_context) in enumerate(senses[:_MAX_SENSES]):
+    en_example_parts: list[str] = []
+    cn_example_parts: list[str] = []
+    for index, (pos, meaning_cn, example_en, example_cn, in_context) in enumerate(
+        senses[:_MAX_SENSES]
+    ):
         mark = f"{index + 1}." if multiple else ""
         cn_text = f"{pos} {meaning_cn}".strip() if pos else meaning_cn
-        en_text = f"{pos} {meaning_en}".strip() if pos else meaning_en
         if in_context and multiple:
             cn_text = f"{cn_text}（本句义）" if cn_text else cn_text
-            en_text = f"{en_text} (in this sentence)" if en_text else en_text
         if mark:
             cn_text = f"{mark} {cn_text}" if cn_text else mark
-            en_text = f"{mark} {en_text}" if en_text else mark
         if cn_text:
             cn_parts.append(cn_text)
+        # 例句编号与义项编号一一对应：某个义项缺例句时跳过，编号不错位。
+        en_text = " ".join(example_en.split())
+        cn_example = " ".join(example_cn.split())
         if en_text:
-            en_parts.append(en_text)
-    return " ".join(cn_parts), " ".join(en_parts)
+            en_example_parts.append(f"{mark} {en_text}" if mark else en_text)
+        if cn_example:
+            cn_example_parts.append(f"{mark} {cn_example}" if mark else cn_example)
+    return " ".join(cn_parts), " ".join(en_example_parts), " ".join(cn_example_parts)
 
 
 def needs_definition(word: Word) -> bool:
@@ -366,11 +378,11 @@ class DictionaryService:
                 "模型可能没有按 JSON 格式返回，可以重试或换一个模型。",
             ) from exc
 
-        meaning_cn, meaning_en = format_meanings(data)
-        if not meaning_cn and not meaning_en:
+        meaning_cn, example_en, example_cn = format_meanings(data)
+        if not meaning_cn:
             raise AIError(
                 "查词结果缺少释义",
-                "AI 没有返回 meanings / meaning_cn / meaning_en，请重试。",
+                "AI 没有返回 meanings / meaning_cn，请重试。",
             )
 
         # AI 给的原形可能缺失或带标点；非法时退回当前词形。
@@ -388,9 +400,10 @@ class DictionaryService:
             phonetic=as_text(data.get("phonetic")),
             pos=as_text(data.get("pos")),
             meaning_cn=meaning_cn,
-            meaning_en=meaning_en,
-            example_en=as_text(data.get("example_en")),
-            example_cn=as_text(data.get("example_cn")),
+            # m9-2a 起不再存英文义项释义；旧词条里的历史数据保留在库中。
+            meaning_en="",
+            example_en=example_en,
+            example_cn=example_cn,
             mnemonic=as_text(data.get("mnemonic")),
             cefr_band=normalize_cefr_level(data.get("cefr_band")),
             definition_version=DEFINITION_VERSION,
@@ -479,8 +492,7 @@ class DictionaryService:
             if not surface or surface not in wanted:
                 continue
             meaning_cn = plain_sense_text(as_text(item.get("meaning_cn")))
-            meaning_en = plain_sense_text(as_text(item.get("meaning_en")))
-            if not meaning_cn and not meaning_en:
+            if not meaning_cn:
                 continue
             lemma = normalize_lemma(as_text(item.get("lemma"))) or surface
             word = Word(
@@ -489,7 +501,6 @@ class DictionaryService:
                 phonetic=as_text(item.get("phonetic"))[:60],
                 pos=as_text(item.get("pos"))[:20],
                 meaning_cn=meaning_cn,
-                meaning_en=meaning_en,
                 definition_version=DEFINITION_VERSION,
                 context_sentence=(sentences.get(surface) or "")[:500],
                 article_id=article_id,

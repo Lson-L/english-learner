@@ -1973,3 +1973,36 @@ PG6 语法联动。
 
 **后续**：按同一口径，下一批候选是 `ReviewPage`（约 1088 有效行）、
 `ReadingQuizDialog`（约 937）、`StatsPage`（约 849）。
+
+## 查词释义格式改版 m9-2a：去英文义项、每义项一条短例句（2026-12-17）
+
+**背景**：用户反馈 AI 查词同时返回中文义项与英文义项释义，信息重复；希望只保留
+中文义项，并为每种意思各配一条短例句示例。
+
+**改动**：
+
+- 查词 prompt（`PROMPT_VERSION` → `m9-2a`）：`meanings` 数组每项改为
+  `{pos, meaning_cn, example_en, example_cn, in_context}`，不再返回
+  `meaning_en` 与顶层单一例句；每个义项配一条 ≤12 词的 en+cn 短例句，并明确
+  "义项只写中文，不要英文释义"；预取与短语 prompt 同步去掉 `meaning_en`。
+- `format_meanings` 改为三元组（中文义项, 英文例句, 例句中文翻译）：例句按义项
+  位次编号串成单行（`1. ... 2. ...`，与释义同一存储口径），第 N 条例句对应第 N
+  个义项；某义项缺例句跳过但编号不错位；旧扁平格式仍兜底（忽略 `meaning_en`）。
+- `DEFINITION_VERSION` 2→3：未入生词本的旧缓存词条下次查词自动重查一次升级；
+  已入生词本的保留用户编辑、仅提示「按本句重查」；`words.meaning_en` 列与旧数据
+  保留，界面不再展示。
+- GUI 删除英文义项释义行（复习卡、阅读释义卡、短语解析卡、复习求助弹窗、
+  `wordMeaningEn` QSS）；例句标签按编号拆行显示；`meaning_text.display_meaning_text`
+  复用于例句。
+- 拼写题与语境识别题适配编号例句串：`models.entities` 新增 `split_sense_text` /
+  `strip_sense_mark`，两处题面都拆成单条例句、取第一条能挖空的并剥掉编号，
+  不再出现多空与 `N. ` 前缀；记忆方法 / 复习求助 prompt 例句行只带第一条例句。
+
+**验证**：`uv run pytest -q` 全量通过（946 个用例）；`ruff check` 与
+`ruff format --check` 通过。
+
+**外部验收**：`verification/VERIFICATION_M9-2A_DEFINITION_FORMAT.md`。共 2 轮
+（全量 → 复验），复验确认无遗留 P0/P1/P2，验收通过。第 1 轮发现并修复：语境
+识别题兜底分支整串挖空编号例句（P2）、mnemonic / 求助 prompt 残留英文释义行与
+整串例句、求助弹窗义项串未拆行（P3）；`split_sense_text` 拆分启发式边界记录为
+遗留观察项。

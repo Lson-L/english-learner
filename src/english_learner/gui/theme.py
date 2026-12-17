@@ -511,11 +511,6 @@ QLabel#wordMeaningCn {
     font-size: 16px;
     color: __TEXT_STRONG__;
 }
-QLabel#wordMeaningEn {
-    color: __TEXT_SECOND__;
-    font-size: 13px;
-    font-style: italic;
-}
 QLabel#wordExampleEn {
     color: __TEXT__;
     font-size: 13px;

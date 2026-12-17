@@ -123,3 +123,22 @@ def test_help_injects_learner_memory(db: Database) -> None:
     assert "【学习者记忆】" in prompt
     assert "反复忘记：resilient" in prompt
     assert "上周计划重点：推断题" in prompt
+
+
+def test_help_prompt_uses_first_numbered_example_without_mark(db: Database) -> None:
+    """例句编号串只取第一条（本句义）进 prompt，不带 `N. ` 编号、无英文释义行。"""
+    word = db.words.upsert(
+        make_word(
+            meaning_cn="1. adj. 有韧性的（本句义） 2. adj. 能快速恢复的",
+            example_en="1. Children are resilient. 2. Resilient materials bend back.",
+        )
+    )
+    fake = FakeCompleter(json.dumps({"advice": "建议", "mnemonic": "记忆方法"}))
+
+    service = ReviewHelpService(fake, db.words)
+    service.help(word, 1, "又忘了", "B1")
+
+    prompt = fake.messages[0][-1]["content"]
+    assert "【例句】Children are resilient." in prompt
+    assert "Resilient materials bend back" not in prompt
+    assert "【英文释义】" not in prompt

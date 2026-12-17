@@ -22,6 +22,8 @@ from ..models.entities import (
     Profile,
     ReadingQuiz,
     Word,
+    split_sense_text,
+    strip_sense_mark,
 )
 from .assessment_bank import (
     OPTION_LETTERS,
@@ -46,7 +48,9 @@ if TYPE_CHECKING:  # 避免与 assessment_service 循环导入
 # m9-1b：义项编号从圈码 ①② 改为普通 1. 2.，避免字体回退导致大小/基线不一致。
 # pg-1：新增短语查询 prompt（PG3）。
 # pg-2：新增句子解析 prompt（PG4）。
-PROMPT_VERSION = "pg-2"
+# m9-2a：查词义项不再返回英文释义（meaning_en），改为每个义项配一条 en+cn 短例句；
+#        预取与短语 prompt 同步去掉英文释义。
+PROMPT_VERSION = "m9-2a"
 
 # ------------------------------------------------------------ 学习者记忆
 # 记忆按任务过滤：不同 AI 任务只该看到与自己相关的那几行。
@@ -1490,7 +1494,8 @@ def build_dictionary_messages(
         f"学习者等级：{level}\n"
         f"{memory_block}\n"
         "请给出该词在这个句子中的语境义，同时列出它的其它常见义项（总共 2~4 个），"
-        "并给出一个方便记忆的方法，面向中文母语者。\n"
+        "每个义项配一个短例句，并给出一个方便记忆的方法，面向中文母语者。"
+        "不要给英文释义，义项只写中文。\n"
         "JSON 结构：\n"
         "{\n"
         '  "lemma": "lie",\n'
@@ -1499,14 +1504,15 @@ def build_dictionary_messages(
         '  "pos": "v.",\n'
         '  "meanings": [\n'
         '    {"pos": "v.", "meaning_cn": "躺；平卧", '
-        '"meaning_en": "to be in a flat position", "in_context": true},\n'
+        '"example_en": "The cat lay on the warm floor.", '
+        '"example_cn": "猫躺在温暖的地板上。", "in_context": true},\n'
         '    {"pos": "v.", "meaning_cn": "说谎", '
-        '"meaning_en": "to say something untrue", "in_context": false},\n'
+        '"example_en": "He lied about where he was.", '
+        '"example_cn": "他在自己的行踪上撒了谎。", "in_context": false},\n'
         '    {"pos": "n.", "meaning_cn": "谎言", '
-        '"meaning_en": "a false statement", "in_context": false}\n'
+        '"example_en": "That was an obvious lie.", '
+        '"example_cn": "那是个明显的谎言。", "in_context": false}\n'
         "  ],\n"
-        '  "example_en": "The cat lay on the warm floor.",\n'
-        '  "example_cn": "猫躺在温暖的地板上。",\n'
         '  "cefr_band": "A2",\n'
         '  "mnemonic": "lie / lay / lain：想象自己“躺”下后，谎话也跟着躺了一地"\n'
         "}\n"
@@ -1517,14 +1523,16 @@ def build_dictionary_messages(
         "并放在第一位；其余为本句之外最常见的义项，按常用程度排序；"
         "不同词性分别列出；不要收录生僻、过时或专业义项；"
         "如果该词只有本句这一个常见义项，数组只放一条；\n"
-        "3. 每个义项的 meaning_cn 不超过 15 字，meaning_en 用一句话解释；"
+        "3. 每个义项的 meaning_cn 用中文且不超过 15 字，"
         "顶层 pos 用本句义项的词性缩写（v./n./adj./adv. 等）；\n"
-        "4. phonetic 用国际音标并带斜杠，按原形标注；\n"
-        "5. 词形说明只在 display_form 与 lemma 不同时写：在第一个（本句）义项的 "
+        "4. 每个义项都要给 example_en 和 example_cn：example_en 用该义项造一个"
+        "不超过 12 个英文单词的完整短句，example_cn 是它的中文翻译；"
+        "本句义项（in_context=true）的例句要贴合所在句子的语境；\n"
+        "5. phonetic 用国际音标并带斜杠，按原形标注；\n"
+        "6. 词形说明只在 display_form 与 lemma 不同时写：在第一个（本句）义项的 "
         "meaning_cn 后用括号补一句（如 went 写成“去；走（go 的过去式）”）；"
         "两者相同（仅大小写不同也算相同）时 meaning_cn 里不要出现“原形”字样"
         "（“原形就是 X”“本句中的 X 就是词典原形”这类说明都不要写）；\n"
-        "6. example_en 必须使用本句义项造一个完整英文例句，example_cn 是它的中文翻译；\n"
         "7. cefr_band 是该词在常见词表里的 CEFR 词档，只能是 A2/B1/B2/C1"
         "（比 A2 更基础的词也归到 A2）；\n"
         "8. mnemonic 用中文写 40~80 字，可结合词根词缀、联想、谐音、画面感或一个短场景，"
@@ -1549,12 +1557,14 @@ def build_mnemonic_messages(word: Word, level: str) -> list[dict[str, str]]:
         if word.display_form and word.display_form != word.lemma
         else ""
     )
+    # 例句库按义项编号串行存储；prompt 只带第一条（本句义）例句，不带编号。
+    examples = split_sense_text(word.example_en)
+    example_line = f"例句：{strip_sense_mark(examples[0])}\n" if examples else "例句：（无）\n"
     user = (
         f"单词：{word.lemma}{form_line}\n"
         f"词性：{word.pos or '（未知）'}\n"
         f"中文释义：{word.meaning_cn or '（无）'}\n"
-        f"英文释义：{word.meaning_en or '（无）'}\n"
-        f"例句：{word.example_en or '（无）'}\n"
+        f"{example_line}"
         f"原文句子：{word.context_sentence or '（无）'}\n"
         f"学习者等级：{level}\n\n"
         "请给这个单词设计一个中文记忆方法，要求具体、有画面感、能直接照着回忆，"
@@ -1596,13 +1606,12 @@ def build_prefetch_messages(entries: list[tuple[str, str]], level: str) -> list[
         "2. phonetic 用国际音标并带斜杠，按原形标注；pos 用 v./n./adj. 等缩写；\n"
         "3. meaning_cn 用 1. 2. 3. 列出义项：本句义放第一个，其余为常见义项；"
         "每个义项不超过 12 字，总长不超过 45 字；只有一个常见义项时只写一条；\n"
-        "4. meaning_en 用分号列出对应义项的一句话解释，顺序与 meaning_cn 一致；\n"
-        "5. 不要收录生僻、过时或专业义项；不同词性分别列出；\n"
-        "6. 输出条目数量与输入完全一致，顺序不变；不要例句、不要记忆方法；\n"
-        "7. 只输出 JSON，不要解释、不要代码围栏。\n\n"
+        "4. 不要收录生僻、过时或专业义项；不同词性分别列出；义项只写中文，不要英文释义；\n"
+        "5. 输出条目数量与输入完全一致，顺序不变；不要例句、不要记忆方法；\n"
+        "6. 只输出 JSON，不要解释、不要代码围栏。\n\n"
         "JSON 结构：\n"
         '{"entries": [{"word": "...", "lemma": "...", "phonetic": "/.../", '
-        '"pos": "...", "meaning_cn": "1. ... 2. ...", "meaning_en": "...; ..."}]}\n\n'
+        '"pos": "...", "meaning_cn": "1. ... 2. ..."}]}\n\n'
         f"单词列表：\n" + "\n".join(lines)
     )
     return [
@@ -1651,7 +1660,6 @@ def build_phrase_messages(
         '  "type": "phrasal_verb",\n'
         '  "phonetic": "/ɡɪv ʌp/",\n'
         '  "meaning_cn": "1. 放弃（本句义） 2. 让出；交出",\n'
-        '  "meaning_en": "to stop trying; to surrender",\n'
         '  "structure": "give + up；代词作宾语时放中间：give it up",\n'
         '  "usage": "后接名词或动名词；正式写作可用 abandon 替代",\n'
         '  "confusables": ["give in 屈服", "give away 赠送 / 泄露"],\n'
@@ -1662,7 +1670,7 @@ def build_phrase_messages(
         "要求：\n"
         "1. 必须结合上下文句子判断语境义，本句义放第一位并标注（本句义）；\n"
         "2. type 只能是 phrasal_verb / collocation / idiom / pattern；\n"
-        "3. meaning_cn 用 1. 2. 列出 1~3 个义项；meaning_en 用分号列出对应解释；\n"
+        "3. meaning_cn 用 1. 2. 列出 1~3 个义项；义项只写中文，不要英文释义；\n"
         "4. structure 用中文说明组合方式；usage 不超过 60 字；\n"
         "5. confusables 最多 3 条，每条给出中文区分；\n"
         "6. example_en 必须体现该短语的典型用法，example_cn 是它的中文翻译；\n"
@@ -1775,6 +1783,9 @@ def build_review_help_messages(
         else ""
     )
     reason_text = reason.strip()[:300] or "（用户没有填写具体原因）"
+    # 例句库按义项编号串行存储；prompt 只带第一条（本句义）例句，不带编号。
+    examples = split_sense_text(word.example_en)
+    example_line = f"【例句】{strip_sense_mark(examples[0])}\n" if examples else "【例句】（无）\n"
     memory_block = ""
     if learner_memory.strip():
         memory_block = (
@@ -1786,8 +1797,7 @@ def build_review_help_messages(
         f"【单词】{word.lemma}{form_line}\n"
         f"【词性】{word.pos or '（未知）'}\n"
         f"【中文释义】{word.meaning_cn or '（无）'}\n"
-        f"【英文释义】{word.meaning_en or '（无）'}\n"
-        f"【例句】{word.example_en or '（无）'}\n"
+        f"{example_line}"
         f"【原文句子】{word.context_sentence or '（无）'}\n"
         f"【已有记忆方法】{word.mnemonic or '（无）'}\n"
         f"【学习者说明】{reason_text}\n"
