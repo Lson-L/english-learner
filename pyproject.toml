@@ -11,7 +11,7 @@
 [project]
 # 坐标信息 ≈ Maven 的 groupId + artifactId + version
 name = "py-learn"
-version = "0.2.0"
+version = "0.3.0"
 description = "Daily English：本地 AI 英语学习桌面应用"
 readme = "README.md"
 requires-python = ">=3.13"          # ≈ maven.compiler.release
