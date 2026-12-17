@@ -10,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
+    QFrame,
     QMessageBox,
     QTableWidgetSelectionRange,
 )
@@ -170,7 +171,12 @@ def test_selection_shows_detail_and_saves_meaning(db: Database, tmp_path: Path) 
     assert page._title_label.text() == "resilient"
     assert page._meaning_cn_edit.toPlainText() == "resilient 的中文释义"
     assert "出处：Small Habits" in page._source_label.text()
-    assert "状态：未复习" in page._srs_label.text()
+    # 复习状态不再出现在详情面板，原位置改为一条分割线。
+    assert not hasattr(page, "_srs_label")
+    dividers = [
+        frame for frame in page._detail_body.findChildren(QFrame) if frame.objectName() == "divider"
+    ]
+    assert len(dividers) == 1
 
     page._meaning_cn_edit.setPlainText("有韧性的；能迅速恢复的")
     page._meaning_en_edit.setPlainText("able to recover quickly")
@@ -704,3 +710,47 @@ def test_phrase_detail_shows_extra_and_hides_pronunciation(db: Database, tmp_pat
     assert "结构：give + up" in text
     assert "用法：后接名词或动名词" in text
     assert "易混：give in 屈服；give away 赠送 / 泄露" in text
+
+
+def test_detail_shows_numbered_examples_one_per_line(db: Database, tmp_path: Path) -> None:
+    """例句按义项编号存储，详情里每条一行展示英文与中文翻译。"""
+    get_app()
+    db.words.upsert(
+        make_word(
+            "stiff",
+            meaning_cn="1. adj. 僵硬的（本句义） 2. adj. 酸痛的",
+            example_en="1. So why did it turn stiff? 2. My shoulders felt stiff.",
+            example_cn="1. 那它为什么变僵了？ 2. 我的肩膀发僵。",
+        )
+    )
+
+    page = VocabularyPage(make_context(db, tmp_path))
+    page.on_activated()
+
+    assert page._example_title.isHidden() is False
+    assert page._example_en_label.text() == (
+        "1. So why did it turn stiff?\n2. My shoulders felt stiff."
+    )
+    assert page._example_cn_label.text() == "1. 那它为什么变僵了？\n2. 我的肩膀发僵。"
+
+
+def test_detail_hides_examples_when_missing(db: Database, tmp_path: Path) -> None:
+    """没有例句的旧词条（或只写了单侧）不显示空的例句区块。"""
+    get_app()
+    db.words.upsert(make_word("alpha"))
+
+    page = VocabularyPage(make_context(db, tmp_path))
+    page.on_activated()
+
+    assert page._example_title.isHidden() is True
+    assert page._example_en_label.isHidden() is True
+    assert page._example_cn_label.isHidden() is True
+
+    # 只有中文翻译没有英文例句：标题与中文照常显示。
+    db.words.upsert(make_word("beta", example_cn="只有中文翻译。"))
+    page.refresh()
+    beta = next(word for word in page._rows if word.lemma == "beta")
+    page._show_detail(beta)
+    assert page._example_title.isHidden() is False
+    assert page._example_en_label.isHidden() is True
+    assert page._example_cn_label.isHidden() is False

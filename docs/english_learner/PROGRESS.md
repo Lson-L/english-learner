@@ -11,7 +11,7 @@
 - 下一阶段：**PG6 语法联动（可选）**（执行以 [PHRASE_GRAMMAR.md](PHRASE_GRAMMAR.md)
   为准）；M7.6 内容包导入 / M7.7 在线源为可选；M6.6 / M6.7 顺延，
   M5.6 暂缓，M4 剩余安装器 / 自动更新排最后
-- 当前基线：**全量 `uv run pytest -q` 通过（946 个用例）**（2026-12-17）；
+- 当前基线：**全量 `uv run pytest -q` 通过（948 个用例）**（2026-12-17）；
   SQLite schema **v11**
 - 外部验收：PG1 ~ PG3 已通过独立静态验收（第 2 轮确认无 P0/P1/P2），
   报告见 `verification/VERIFICATION_PG1-PG3.md`；PG4 ~ PG5 已通过独立静态

@@ -278,6 +278,23 @@ class VocabularyPage(QWidget):
         self._meaning_cn_edit.setObjectName("meaningEdit")
         body.addWidget(self._meaning_cn_edit)
 
+        # 例句只读展示：按义项编号串行存储（`1. ... 2. ...`），展示时每条一行。
+        self._example_title = self._field_label("例句")
+        body.addWidget(self._example_title)
+        self._example_en_label = QLabel("")
+        self._example_en_label.setObjectName("wordExampleEn")
+        self._example_en_label.setWordWrap(True)
+        self._example_en_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.addWidget(self._example_en_label)
+        self._example_cn_label = QLabel("")
+        self._example_cn_label.setObjectName("wordExampleCn")
+        self._example_cn_label.setWordWrap(True)
+        self._example_cn_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.addWidget(self._example_cn_label)
+        self._example_title.setVisible(False)
+        self._example_en_label.setVisible(False)
+        self._example_cn_label.setVisible(False)
+
         self._meaning_en_label = self._field_label("英文释义")
         body.addWidget(self._meaning_en_label)
         self._meaning_en_edit = _MeaningEdit()
@@ -287,10 +304,12 @@ class VocabularyPage(QWidget):
         self._meaning_en_label.setVisible(SHOW_ENGLISH_MEANING)
         self._meaning_en_edit.setVisible(SHOW_ENGLISH_MEANING)
 
-        self._srs_label = QLabel("")
-        self._srs_label.setObjectName("muted")
-        self._srs_label.setWordWrap(True)
-        body.addWidget(self._srs_label)
+        # 复习状态不在这里展示（列表里已有状态 / 下次复习列，复习页有详情）；
+        # 释义区与原文 / 记忆方法之间用一条分割线隔开。
+        line = QFrame()
+        line.setObjectName("divider")
+        line.setFrameShape(QFrame.Shape.HLine)
+        body.addWidget(line)
 
         self._context_label = QLabel("")
         self._context_label.setObjectName("wordContext")
@@ -588,12 +607,7 @@ class VocabularyPage(QWidget):
         self._meaning_cn_edit.setPlainText(meaning_cn_display)
         self._meaning_en_edit.setPlainText(word.meaning_en)
         self._baseline = (meaning_cn_display.strip(), word.meaning_en.strip())
-
-        status_text = STATUS_LABELS.get(word.status, word.status)
-        parts = [f"状态：{status_text}", f"易度 {word.ease:.2f}", f"间隔 {word.interval_days} 天"]
-        if word.due_date:
-            parts.append(f"下次复习 {word.due_date}")
-        self._srs_label.setText(" · ".join(parts))
+        self._render_examples(word)
 
         self._context_label.setText(
             f"原文：{word.context_sentence}" if word.context_sentence else ""
@@ -608,6 +622,17 @@ class VocabularyPage(QWidget):
         )
         self._mnemonic_button.setText("重新生成记忆方法" if word.mnemonic else "AI 生成记忆方法")
         self._render_help_logs(word)
+
+    def _render_examples(self, word: Word) -> None:
+        """只读展示例句；没有例句时连标题一起隐藏，不占版面。"""
+        example_en = display_meaning_text(word.example_en)
+        example_cn = display_meaning_text(word.example_cn)
+        has_example = bool(example_en or example_cn)
+        self._example_title.setVisible(has_example)
+        self._example_en_label.setText(example_en)
+        self._example_en_label.setVisible(bool(example_en))
+        self._example_cn_label.setText(example_cn)
+        self._example_cn_label.setVisible(bool(example_cn))
 
     def _render_phrase_extra(self, word: Word) -> None:
         """短语详情：只读展示结构 / 用法 / 易混搭配。"""

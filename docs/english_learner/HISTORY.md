@@ -2006,3 +2006,21 @@ PG6 语法联动。
 识别题兜底分支整串挖空编号例句（P2）、mnemonic / 求助 prompt 残留英文释义行与
 整串例句、求助弹窗义项串未拆行（P3）；`split_sense_text` 拆分启发式边界记录为
 遗留观察项。
+
+## v0.3.1 修正：生词本详情展示例句、移除复习状态行（2026-12-17）
+
+**背景**：查词释义改版后每个义项都带例句，但生词本详情没有例句区块；详情里的
+复习状态行（状态 / 易度 / 间隔 / 下次复习）与列表列重复，用户要求去掉。
+
+**改动**：
+
+- `gui/pages/vocabulary.py`：详情面板「中文释义」下方新增只读「例句」区块
+  （`wordExampleEn` + `wordExampleCn`，按编号拆行显示，支持选中复制；无例句时
+  标题与标签一并隐藏）。
+- `gui/pages/vocabulary.py`：删除 `_srs_label` 及填充逻辑，原位置改为分割线
+  （`QFrame` + `divider` 样式），隔开释义区与原文 / 出处 / 记忆方法区。
+- `tests/test_english_learner_vocabulary_page.py`：新增编号例句逐行展示、无例句
+  隐藏两个用例；原状态行断言改为断言无 `_srs_label` 且详情区有一条分割线。
+
+**验证**：`uv run pytest -q` 全量通过（948 个用例）；`ruff check` 与
+`ruff format --check` 通过。
