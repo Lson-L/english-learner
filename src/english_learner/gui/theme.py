@@ -376,6 +376,25 @@ QPushButton#speakerButton:pressed {
 QPushButton#speakerButton:disabled {
     color: __TEXT_DISABLED__;
 }
+/* 音标表图标按钮：「/ə/」文本由 PhoneticsChartButton.paintEvent 自绘，
+   状态色与小喇叭同一套。 */
+QPushButton#phoneticsChartButton {
+    background: transparent;
+    border: none;
+    padding: 0;
+    color: __TEXT_MUTED__;
+}
+QPushButton#phoneticsChartButton:hover {
+    color: __ACCENT__;
+    background: __HOVER_BG__;
+    border-radius: 10px;
+}
+QPushButton#phoneticsChartButton:pressed {
+    color: __ACCENT_HOVER__;
+}
+QPushButton#phoneticsChartButton:disabled {
+    color: __TEXT_DISABLED__;
+}
 
 /* ---------- 滚动区 ---------- */
 QScrollArea {
@@ -498,6 +517,11 @@ QLabel#wordTitle {
 QLabel#wordPhonetic {
     color: __TEXT_MUTED__;
     font-size: 14px;
+}
+QLabel#phoneticSymbol {
+    font-size: 16px;
+    font-weight: 600;
+    color: __TEXT_STRONG__;
 }
 QLabel#wordPos {
     background: __ACCENT_BG__;

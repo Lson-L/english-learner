@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from ...models.entities import Word
 from ..meaning_text import display_meaning_text
+from .phonetics_button import PhoneticsChartButton
 from .speaker_button import SpeakerButton
 
 
@@ -36,6 +37,8 @@ class WordPanel(QFrame):
     close_requested = Signal()
     # 发音请求：参数是当前词条要读的英文（display_form 优先，退回 lemma）。
     pronounce_requested = Signal(str)
+    # 音标表入口：由页面负责打开速查弹窗，控件本身不直接创建窗口。
+    phonetics_help_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -84,6 +87,9 @@ class WordPanel(QFrame):
         self._speak_button = SpeakerButton()
         self._speak_button.clicked.connect(self._emit_pronounce)
         phonetic_row.addWidget(self._speak_button)
+        self._phonetics_button = PhoneticsChartButton()
+        self._phonetics_button.clicked.connect(self.phonetics_help_requested.emit)
+        phonetic_row.addWidget(self._phonetics_button)
         phonetic_row.addStretch(1)
         detail.addLayout(phonetic_row)
 

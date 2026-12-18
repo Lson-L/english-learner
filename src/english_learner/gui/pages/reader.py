@@ -41,6 +41,7 @@ from ...services.reading_quiz_service import UPGRADE_EVIDENCE_REQUIRED
 from ..audio import pronunciation_player
 from ..explain_controller import ExplainController
 from ..level_feedback_dialog import LevelFeedbackDialog
+from ..phonetics_dialog import PhoneticsDialog
 from ..reading_quiz_dialog import ReadingQuizDialog
 from ..real_text_source_dialog import RealTextSourceDialog
 from ..regenerate_dialog import RegenerateDialog
@@ -171,6 +172,7 @@ class ReaderPage(QWidget):
         self._panel.add_requested.connect(self._on_add_requested)
         self._panel.refresh_requested.connect(self._on_refresh_requested)
         self._panel.pronounce_requested.connect(self._on_pronounce_requested)
+        self._panel.phonetics_help_requested.connect(self._on_phonetics_help_requested)
         self._panel.close_requested.connect(self._hide_word_card)
         shadow = QGraphicsDropShadowEffect(self._panel)
         shadow.setBlurRadius(28)
@@ -619,6 +621,10 @@ class ReaderPage(QWidget):
 
     def _on_pronounce_failed(self, message: str) -> None:
         set_status(self._status, message, "error")
+
+    def _on_phonetics_help_requested(self) -> None:
+        """释义卡的「音标表」按钮：打开只读速查弹窗，不改变查词状态。"""
+        PhoneticsDialog(parent=self).exec()
 
     def _on_lookup_ready(self, result: object) -> None:
         if self._pending is None:

@@ -49,6 +49,8 @@ from ...services.log_files import log_directory
 from ..app_restart import restart_application
 from ..fonts import ENGLISH_FONT_CHOICES, get_english_font
 from ..log_viewer_dialog import LogViewerDialog
+from ..phonetics_dialog import PhoneticsDialog
+from ..single_instance import release_single_instance, restore_single_instance
 from ..widgets import busy_progress_bar
 from ..workers import TaskSlot, TaskWorker
 from .common import Card, PageHeader, set_status
@@ -116,6 +118,7 @@ class SettingsPage(QWidget):
         layout.addWidget(self._build_log_card())
         layout.addWidget(self._build_appearance_card())
         layout.addWidget(self._build_reading_card())
+        layout.addWidget(self._build_phonetics_card())
         layout.addWidget(self._build_review_card())
         layout.addWidget(self._build_data_card())
         layout.addWidget(self._build_export_card())
@@ -449,6 +452,33 @@ class SettingsPage(QWidget):
         else:
             set_status(self._prefetch_status, "已保存，下一次打开文章时生效。", "hint")
 
+    def _build_phonetics_card(self) -> Card:
+        """美式音标速查入口：只读弹窗，不改配置，也不消耗 token。"""
+        card = Card()
+        title = QLabel("音标表")
+        title.setObjectName("cardTitle")
+        card.body.addWidget(title)
+
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self._phonetics_button = QPushButton("打开音标表")
+        self._phonetics_button.setObjectName("secondaryButton")
+        self._phonetics_button.clicked.connect(self._open_phonetics)
+        row.addWidget(self._phonetics_button)
+        row.addStretch(1)
+        card.body.addLayout(row)
+
+        note = QLabel(
+            "美式英语常用音标速查：17 个元音 + 24 个辅音，附中文发音提示与可直接点读的例词。"
+        )
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        card.body.addWidget(note)
+        return card
+
+    def _open_phonetics(self) -> None:
+        PhoneticsDialog(parent=self).exec()
+
     def _build_review_card(self) -> Card:
         """复习节奏：每日目标与拼写输入开关。"""
         card = Card()
@@ -692,10 +722,14 @@ class SettingsPage(QWidget):
                 self._context.db.close()
             except Exception:  # noqa: BLE001 - 关闭失败也要继续尝试重启
                 logger.debug("重启前关闭数据库失败", exc_info=True)
+        # 新进程会竞争单实例锁：拉起前必须先释放，否则它会被本进程挡在门外。
+        release_single_instance()
         if restart_application():
             # 新进程会在启动阶段应用暂存的数据库，本进程正常退出。
             QApplication.instance().quit()
         else:
+            # 新进程没拉起来，本进程继续运行，必须把实例锁重新拿回来。
+            restore_single_instance()
             set_status(
                 self._export_status,
                 "无法自动重启：请手动关闭并重新打开应用，导入才会生效。",

@@ -2047,3 +2047,84 @@ environment / culture / travel）没有任何金融经济类；随后用户要�
 **验证**：`uv run pytest tests/test_english_learner_article.py -q` 通过
 （41 个用例，含新增 1 个）；`ruff check` 与 `ruff format --check` 通过。
 按测试策略本次为单模块改动，未跑全量。
+
+## 单实例控制：禁止多开，重复启动时唤醒已有窗口（2026-12-17）
+
+**背景**：应用此前可以多开，多个进程同时读写同一个 SQLite / 配置 / 备份目录，
+存在互相覆盖与重启导入数据库争抢文件的风险。
+
+**改动**：
+
+- 新增 `gui/single_instance.py`：`SingleInstanceGuard` 用 `QLockFile`（锁文件
+  `数据目录/app.lock`，`setStaleLockTime(0)` 只按进程存活判断过期）保证互斥；
+  持有锁的实例通过 `QLocalServer` 监听唤醒通道（名称由锁路径哈希推导，隔离
+  不同数据目录 / 用户），重复启动的实例通过 `QLocalSocket` 发消息并等待 ack，
+  已运行实例收到后把主窗口还原并置前，随后第二个实例直接退出；唤醒失败时
+  弹出提示。模块同时维护当前守卫引用，供重启流程释放 / 恢复。
+- `app.py`：`QApplication` 创建后、样式 / 遮罩 / 建库之前调用
+  `acquire_single_instance()`，失败直接 `return 0`；配置向导取消、启动异常、
+  正常退出三个出口释放实例锁；主窗口创建后登记到唤醒回调。
+- `gui/pages/settings.py`：「导入数据库 → 立即重启」在拉起新进程前先
+  `release_single_instance()`，避免新进程被旧进程持有的锁挡住；拉起失败时
+  `restore_single_instance()` 重新拿回锁再提示手动重启。
+- 新增 `tests/test_english_learner_single_instance.py`：覆盖互斥获取 / 释放、
+  幂等释放、唤醒回调触发、无实例时通知返回 False、通道名随锁路径区分、
+  重启前释放与失败恢复。
+
+**验证**：`.venv/Scripts/python.exe -m pytest tests/test_english_learner_single_instance.py -q`
+通过（6 个用例）；`ruff check` 与 `ruff format --check` 通过。按测试策略本次为
+单模块改动，未跑全量。
+
+## 美式音标速查弹窗与三处入口（2026-12-18）
+
+**背景**：用户希望把常用音标（中文近似提示 + 例词 + 记忆小窍门）内置到应用里，
+并指定按美式音标呈现。已核对 17 个元音 + 24 个辅音共 41 个符号与例词均正确；
+弹窗内额外注明“长/短不只是拖长音”与 KK 音标符号差异。
+
+**改动**：
+
+- 新增 `services/phonetics_reference.py`：纯数据模块（不依赖 PySide6），定义
+  `PhoneticEntry` / `PhoneticGroup`、17 个元音、24 个辅音、`PHONETIC_GROUPS`
+  与 4 条 `PHONETIC_TIPS`。
+- 新增 `gui/phonetics_dialog.py`：`PhoneticsDialog(QDialog)` 只读展示元音表、
+  辅音表与记忆小窍门；例词旁 `SpeakerButton` 复用共享 `pronunciation_player()`
+  播放美式发音，失败写入底部状态栏；底部「关闭」按钮。
+- `gui/widgets/phonetics_button.py`（后续调整）：新增 `PhoneticsChartButton`
+  图标按钮，`QPainter` 自绘「/ə/」（schwa，最具代表性的音标），不设
+  font-family、颜色取调色板，随字体链与两套主题变化；不抢焦点。
+- `gui/widgets/word_panel.py`：新增 `phonetics_help_requested` 信号与音标行
+  「/ə/」图标按钮，控件只发信号不创建窗口。
+- `gui/pages/reader.py`：释义卡信号连到 `_on_phonetics_help_requested`，打开
+  模态 `PhoneticsDialog(parent=self)`。
+- `gui/pages/vocabulary.py`：详情音标行新增「/ə/」图标按钮（短语详情下仍可用）。
+- `gui/pages/settings.py`：阅读卡片后新增「音标表」卡片与「打开音标表」按钮
+  （表单场景保留文字按钮）。
+- `gui/theme.py` 新增 `QLabel#phoneticSymbol`、`QPushButton#phoneticsChartButton`
+  样式（后者与小喇叭同一套状态色）；`gui/i18n.py` 补充
+  「打开音标表」低调模式英文翻译（图标按钮无文字，不需要翻译条目）。
+- 新增 `tests/test_english_learner_phonetics.py`：覆盖数据完整性、弹窗渲染、
+  例词点读成功 / 错误状态、图标按钮形态、三处入口（11 个用例）。
+- 外部独立验收通过（第 1 轮无 P0/P1/P2），报告见
+  `verification/VERIFICATION_PHONETICS.md`。
+
+**验证**：`uv run --no-sync pytest tests/test_english_learner_phonetics.py -q`
+通过（11 个用例）；相关既有测试
+`test_english_learner_reader.py`、`test_english_learner_vocabulary_page.py`、
+`test_english_learner_settings_export.py`、`test_english_learner_theme.py`
+通过；`ruff check` 与 `ruff format --check` 通过。按测试策略
+本次为单模块相关改动，未跑全量。
+
+**后续调整（2026-12-18，入口按钮改图标）**：用户反馈低调主题下生词本详情
+音标行的「Phonetic chart」文字链接太显眼，要求改为图标。阅读页释义卡与
+生词本详情两处入口统一换成 `PhoneticsChartButton`（自绘「/ə/」），设置页
+入口保留文字按钮；验证同上（phonetics / vocabulary / theme / reader 共
+113 个用例通过，ruff 通过）。
+
+**后续调整（2026-12-18，例词标注完整音标）**：用户要求速查表例词右侧标注
+该词完整音标（如 pen /pen/）。`PhoneticEntry` 新增 `example_phonetic` 字段，
+41 个例词补齐美式音标（与表内符号体系一致：/goʊ/、/ɛ/、/ɝ/，双音节词标
+主重音，如 father /ˈfɑðɚ/、teacher /ˈtitʃɚ/）；弹窗例词列渲染为
+「单词 + 音标 + 喇叭」，音标用 `wordPhonetic` 弱化样式、可选中复制；
+测试新增「例词音标斜杠包裹且包含本行符号」断言与渲染抽查
+（/pɛn/、/ˈfɑðɚ/、/ˈmɛʒɚ/），`tests/test_english_learner_phonetics.py`
+11 个用例通过，ruff 通过。

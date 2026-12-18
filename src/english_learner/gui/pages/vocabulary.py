@@ -37,7 +37,9 @@ from ...services.app_context import AppContext
 from ...services.srs import RATING_LABELS
 from ..audio import pronunciation_player
 from ..meaning_text import display_meaning_text, flatten_meaning_text
+from ..phonetics_dialog import PhoneticsDialog
 from ..widgets import busy_progress_bar
+from ..widgets.phonetics_button import PhoneticsChartButton
 from ..widgets.speaker_button import SpeakerButton
 from ..workers import TaskSlot, TaskWorker
 from .common import PageHeader, set_status
@@ -270,6 +272,9 @@ class VocabularyPage(QWidget):
         self._pronounce_button = SpeakerButton()
         self._pronounce_button.clicked.connect(self._on_pronounce_clicked)
         phonetic_row.addWidget(self._pronounce_button)
+        self._phonetics_button = PhoneticsChartButton()
+        self._phonetics_button.clicked.connect(self._on_phonetics_clicked)
+        phonetic_row.addWidget(self._phonetics_button)
         phonetic_row.addStretch(1)
         body.addLayout(phonetic_row)
 
@@ -768,6 +773,10 @@ class VocabularyPage(QWidget):
 
     def _on_pronounce_failed(self, message: str) -> None:
         set_status(self._status, message, "error")
+
+    def _on_phonetics_clicked(self) -> None:
+        """详情音标行的「音标表」按钮：打开只读速查弹窗。"""
+        PhoneticsDialog(parent=self).exec()
 
     # ------------------------------------------------------------------ 操作
     def _save_meaning(self) -> bool:

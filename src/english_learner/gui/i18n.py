@@ -163,6 +163,7 @@ BUTTON_EN: dict[str, str] = {
     "删除配置": "Delete profile",
     "查看调用记录": "View AI calls",
     "查看运行日志": "View logs",
+    "打开音标表": "Open phonetic chart",
     "清空记录": "Clear records",
     "导出 JSON": "Export JSON",
     "导出 CSV": "Export CSV",

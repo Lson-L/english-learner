@@ -31,6 +31,11 @@ from . import __version__
 from .gui.fonts import load_application_fonts
 from .gui.i18n import install as install_button_translator
 from .gui.i18n import set_low_profile
+from .gui.single_instance import (
+    acquire_single_instance,
+    activate_existing_window,
+    release_single_instance,
+)
 from .gui.splash import StartupSplash
 from .gui.theme import build_stylesheet
 from .services.config_store import AIConfig, AIProfile, ConfigError, ConfigStore, log_dir
@@ -142,6 +147,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     app.setOrganizationName("lson")
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
+
+    # 单实例控制：已有实例在运行时尝试把它的窗口置前，然后直接退出。
+    # 放在样式 / 遮罩 / 建库之前，避免第二个实例闪现启动遮罩或碰数据文件。
+    window_holder: list = []
+
+    def _activate_window() -> None:
+        if window_holder:
+            activate_existing_window(window_holder[0])
+
+    if acquire_single_instance(_activate_window) is None:
+        return 0
+
     # 字体必须在应用样式表之前注册，否则 QSS 里的族名会被解析成“不存在的字体”而回退。
     load_application_fonts()
     # 按钮文案翻译要在任何窗口（含配置向导）创建之前生效。
@@ -202,6 +219,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if dialog.exec() != QDialog.DialogCode.Accepted or dialog.saved_config is None:
                 logger.info("用户取消了首次配置，退出")
                 splash.close()
+                release_single_instance()
                 return 0
             config = dialog.saved_config
             splash.show()
@@ -232,10 +250,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         app.processEvents()
         db = Database()
         window = MainWindow(config, store, db)
+        window_holder.append(window)
         window.show()
     except BaseException:
         # 启动失败时先收起遮罩，否则置顶窗口会压住 excepthook 的错误弹窗。
         splash.close()
+        release_single_instance()
         raise
 
     splash.finish(window)
@@ -253,4 +273,5 @@ def main(argv: Sequence[str] | None = None) -> int:
     wait_for_orphans()
     # 正常退出时显式释放连接，WAL 能干净合并，下次启动的备份/导入不受影响。
     db.close()
+    release_single_instance()
     return exit_code
