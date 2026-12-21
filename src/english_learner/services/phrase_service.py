@@ -23,6 +23,7 @@ from .ai_protocol import TextCompleter
 from .dictionary_service import LookupResult
 from .json_utils import JsonParseError, as_text, parse_json_object
 from .learner_memory import LearnerMemory, load_memory
+from .phonetic_style import to_american
 from .prompts import (
     MEMORY_TASK_PHRASE,
     PHRASE_TYPES,
@@ -34,9 +35,10 @@ from .selection import normalize_phrase
 
 logger = logging.getLogger(__name__)
 
-# 短语释义结构版本：1 = 首版（类型 + 语境义 + 结构 / 用法 / 易混）。
+# 短语释义结构版本：1 = 首版（类型 + 语境义 + 结构 / 用法 / 易混）；
+# 2 = 音标口径改为美式（/oʊ/ /ɛ/ /ɝ/ /ɚ/，不用英式 /əʊ/ /e/ 与长音符）。
 # 以后改 prompt 契约时递增，旧缓存按需重查。
-PHRASE_DEFINITION_VERSION = 1
+PHRASE_DEFINITION_VERSION = 2
 
 # 统一输出额度上限：只是上限，不生成不计费；给 thinking 模型留足推理余量。
 PHRASE_MAX_TOKENS = 15000
@@ -189,7 +191,7 @@ class PhraseService:
         return Word(
             lemma=key,
             display_form=display_form,
-            phonetic=as_text(data.get("phonetic")),
+            phonetic=to_american(as_text(data.get("phonetic"))),
             pos="phrase",
             meaning_cn=meaning_cn,
             # m9-2a 起短语义项也不再存英文释义。

@@ -2128,3 +2128,91 @@ environment / culture / travel）没有任何金融经济类；随后用户要�
 测试新增「例词音标斜杠包裹且包含本行符号」断言与渲染抽查
 （/pɛn/、/ˈfɑðɚ/、/ˈmɛʒɚ/），`tests/test_english_learner_phonetics.py`
 11 个用例通过，ruff 通过。
+
+## 查词音标口径统一改为美式（2026-12-18）
+
+**背景**：用户发现生词本里 loan 的音标是英式 /ləʊn/（双元音 /əʊ/ 是英式
+记号），而应用产品口径是美式英语（v0.3.3 的音标速查表也是美式符号体系）。
+根因：四处产出音标的 prompt（查词 / 预取 / 短语 / 文章难词表）都只写
+「用国际音标」，未指定口音，模型默认返回英式 DJ 音标。
+
+**改动**：
+- `services/prompts.py`：四处 prompt 明确要求美式英语音标
+  （General American，/oʊ/ 不写 /əʊ/、/ɛ/ 不写 /e/、儿化用 /ɝ/ /ɚ/、
+  不用长音符 /ː/，以 loan /loʊn/ 为例）；短语 prompt 原本没有音标规则，
+  补一条（编号顺延至 9）；`PROMPT_VERSION` 递增为 `m9-3`。
+- 新增 `services/phonetic_style.py`：`to_american()` 兜底规范化，把模型
+  偶尔带回的英式记号（əʊ、ɒ、ɜː、eə/ɪə/ʊə、独立 e、长音符）转换成
+  速查表符号体系；纯字符串替换、幂等，套在四个 AI 返回解析点上
+  （查词 `_request_definition`、预取、短语、文章 glossary）。
+- `DEFINITION_VERSION` 3 → 4、`PHRASE_DEFINITION_VERSION` 1 → 2：
+  未入生词本的旧缓存词条双击时自动重查；已入生词本的词条保留用户
+  可能编辑过的释义，卡片提示「音标可能是英式」并由用户点
+  「按本句重查」手动刷新。
+- 三处「旧版缓存」提示文案同步更新（`word_panel` / `explanation_panel` /
+  `explain_controller`），对音标口径场景也说得通。
+- `tests/test_english_learner_phonetics.py` 新增 `to_american` 两组用例
+  （英式→美式 8 例、美式与 /eɪ/ 不变 8 例）。
+
+**验证**：相关测试 166 个用例通过（phonetics 13 + dictionary + phrase +
+prefetch + enrich + reader + learner_memory + explanation_panel + article），
+`ruff check` 与 `ruff format --check` 通过。按测试策略未跑全量。
+
+**后续调整（2026-12-18，存量音标本地迁移 v12）**：用户指出上一轮修复只覆盖
+新查的词，生词本里已有的英式音标没有刷新入口（已入本的词条不自动重查，
+「按本句重查」入口只在阅读页双击时出现）。由于英式→美式记号转换是确定性
+字符串替换，无需调 AI：新增 v11 → v12 数据库迁移，启动时对全部
+`words.phonetic` 跑一遍与 `to_american` 同语义的 SQL REPLACE 链（占位符
+`@EI@` 保护 /eɪ/ 不被独立 /e/→/ɛ/ 误伤），只改音标一列——释义、例句、
+`definition_version`、`in_vocabulary` 全部不动，已入生词本的词条同样
+零成本转换。`phonetic_style` 与 db.py 迁移两处规则注释互指，要求同步维护。
+一次性脚本比对两份实现对 16 组音标输出完全一致（含 eə、ɜː、ɒ、长音符、
+美式原样、空串）。`tests/test_english_learner_storage.py` 新增
+`test_migrate_v11_database_converts_phonetics_to_american`。涉及 schema
+迁移，按测试策略跑全量：969 个用例通过（进度 100% 后进程在 Qt 退出阶段
+segfault，属 offscreen 环境已知现象，不影响用例结果），ruff 通过。
+
+**后续调整（2026-12-18，复习页音标表入口 + 牛津式 "(r)" 记号补全）**：
+用户要求复习页答案信息行（音标 + 词性 + 小喇叭）也加音标表入口，并从
+截图发现 officer 的音标 /əˈfɪsə(r)/ 是牛津式英式双标记号——"(r)" 表示
+美式带 r，v12 的转换规则没覆盖。改动：
+- `gui/pages/review.py`：音标行小喇叭右侧新增 `PhoneticsChartButton`
+  （与阅读释义卡同款自绘「/ə/」），点击弹出模态 `PhoneticsDialog`。
+  按钮常驻显示：音标表是通用参考、不含当前词信息，正面点开也不泄题。
+  这是音标表第 4 处入口（设置页 / 阅读释义卡 / 生词本详情 / 复习页）。
+- `services/phonetic_style.py` 补牛津式规则：ə(r)→ɚ、eə(r)/ɪə(r)/ʊə(r)→
+  ɛr/ɪr/ʊr、ɜː(r)→ɝ、其余元音后的 (r)→r（如 kɑː(r)→kɑr）。
+- `storage/db.py`：UPDATE 抽成模块级常量 `PHONETIC_AMERICAN_UPDATE`
+  （v12/v13 分支共用一份 SQL），升 v13 重跑同一幂等 UPDATE——防 v12
+  已经执行过的库错过新增的 "(r)" 规则（美式记号不命中任何规则，重跑无害）。
+- 测试：to_american 补 5 组 "(r)" 用例（officer/here/car/teacher/fair，
+  其中 fair 期望值曾漏写重音符「ˈ」属用例笔误已修正）；迁移测试补 3 条
+  牛津式数据并把 user_version 断言更新为 13；phonetics 新增
+  `test_review_page_opens_phonetics_dialog`（monkeypatch 假弹窗，断言
+  parent 是复习页）。一次性脚本交叉验证 SQL 与 Python 两份实现 19 组
+  输出完全一致。全量 pytest 970 个用例通过（Qt 退出阶段 segfault 同前，
+  不影响结果），ruff check / format 通过。
+
+**后续调整（2026-12-18，复习页音标表入口改为翻面后显示）**：用户反馈
+语境题正面（例句挖空 + 选项，还没翻面）不该出现音标表入口——「/ə/」图标
+在干净的题面上容易被误当成音标。改为与音标行同步显隐：`review.py` 的
+`_apply_word` 默认隐藏，看词回忆正面（本来就有音标行）与各题型翻面后
+跟随 `_phonetic_label` 显示（拼写 / 语境 / 双阶段默写正面全部隐藏），
+共 8 处显隐点同步。测试：语境题用例补「正面隐藏 → 答题翻面后显示」
+断言，拼写正面用例补隐藏断言，phonetics 入口用例改为 `start_session`
+后点击（贴近真实路径）。review_page + phonetics 57 个用例通过，
+ruff check / format 通过（GUI 显隐单模块改动，按测试策略未跑全量）。
+
+## 发布 v0.3.4（2026-12-18）
+
+- 版本号 0.3.3 → 0.3.4（pyproject.toml + `__init__.py`），`uv lock --offline`
+  同步（无依赖变化）。
+- 本版包含：查词音标口径统一美式（prompt + to_american 兜底）、存量音标
+  本地迁移（v12/v13，含牛津式 "(r)" 记号）、复习页音标表入口（翻面后显示）。
+- 打包 Windows 单文件 exe：第一次失败（PyInstaller 删除旧 exe 时
+  PermissionError，文件被瞬时占用），确认无进程后手动删除重打包成功；
+  `--version` 冒烟输出 english-learner 0.3.4。
+- 产出 `dist/DailyEnglish-v0.3.4.exe`（SHA256
+  793606639e7ede3b880217439b6c55c996f57668b52c9d56a3cd8f20ad59fd70）
+  + `.sha256` + `RELEASE_NOTES_v0.3.4.md`；v0.3.4 与主 exe 建立硬链接，
+  桌面快捷方式指向的 `dist\DailyEnglish.exe` 路径不变，无需改动。

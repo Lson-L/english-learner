@@ -193,7 +193,9 @@ class PhrasePage(QWidget):
             else ""
         )
         if definition_stale:
-            self._status.setText("这条短语释义来自旧版缓存；点「按本句重查」可补全。")
+            self._status.setText(
+                "这条短语释义来自旧版缓存，音标可能是英式；点「按本句重查」可更新。"
+            )
         if not self._status.text():
             self._status.setText("已有短语缓存，点「加入生词本」才会收进生词本。" if cached else "")
 

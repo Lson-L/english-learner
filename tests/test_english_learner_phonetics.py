@@ -13,6 +13,7 @@ from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from english_learner.gui.pages.reader import ReaderPage  # noqa: E402
+from english_learner.gui.pages.review import ReviewPage  # noqa: E402
 from english_learner.gui.pages.settings import SettingsPage  # noqa: E402
 from english_learner.gui.pages.vocabulary import VocabularyPage  # noqa: E402
 from english_learner.gui.phonetics_dialog import PhoneticsDialog  # noqa: E402
@@ -22,6 +23,7 @@ from english_learner.gui.widgets.speaker_button import SpeakerButton  # noqa: E4
 from english_learner.models.entities import Word, now_iso, today_str  # noqa: E402
 from english_learner.services.app_context import AppContext  # noqa: E402
 from english_learner.services.config_store import AIConfig, ConfigStore  # noqa: E402
+from english_learner.services.phonetic_style import to_american  # noqa: E402
 from english_learner.services.phonetics_reference import (  # noqa: E402
     CONSONANTS,
     PHONETIC_GROUPS,
@@ -286,6 +288,25 @@ def test_vocabulary_page_opens_phonetics_dialog(
     assert FakePhoneticsDialog.opened == [page]
 
 
+def test_review_page_opens_phonetics_dialog(
+    db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    get_app()
+    FakePhoneticsDialog.opened = []
+    monkeypatch.setattr(
+        "english_learner.gui.pages.review.PhoneticsDialog",
+        FakePhoneticsDialog,
+    )
+    db.words.upsert(make_word("alpha"))
+    page = ReviewPage(make_context(db, tmp_path))
+    page.on_activated()
+    page._start_session()
+
+    page._phonetics_button.click()
+
+    assert FakePhoneticsDialog.opened == [page]
+
+
 def test_settings_page_opens_phonetics_dialog(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -308,3 +329,44 @@ def test_settings_page_opens_phonetics_dialog(
 
     assert FakePhoneticsDialog.opened == [page]
     assert page.shutdown() is None
+
+
+# ------------------------------------------------------------ 音标口径规范化
+# to_american 是 AI 返回音标的兜底转换：prompt 已要求美式，这里防模型偶尔
+# 带回英式记号。用例覆盖用户实际遇到的 loan（/ləʊn/）与速查表符号体系。
+
+
+def test_to_american_converts_british_marks() -> None:
+    cases = {
+        "/ləʊn/": "/loʊn/",  # loan：用户报告的英式双元音
+        "/ɡəʊ/": "/ɡoʊ/",  # go
+        "/hɒt/": "/hɑt/",  # 英式短 o
+        "/bɜːd/": "/bɝd/",  # 英式长音 + 儿化
+        "/ˈtiːtʃə/": "/ˈtitʃə/",  # 长音符去掉（美式体系不用 /ː/）
+        "/bed/": "/bɛd/",  # 独立 /e/ 写作 /ɛ/
+        "/tʃeə/": "/tʃɛr/",  # 英式平滑音 eə
+        "/fɔːt/": "/fɔt/",  # ɔ 长音符去掉
+        "/əˈfɪsə(r)/": "/əˈfɪsɚ/",  # 牛津式双标：officer（复习页截图实例）
+        "/ˈhɪə(r)/": "/ˈhɪr/",  # 牛津式：here
+        "/kɑː(r)/": "/kɑr/",  # 牛津式：car
+        "/ˈtiːtʃə(r)/": "/ˈtitʃɚ/",  # 牛津式 + 长音符：teacher
+        "/ˈfeə(r)/": "/ˈfɛr/",  # 牛津式平滑音：fair
+    }
+    for british, american in cases.items():
+        assert to_american(british) == american, british
+
+
+def test_to_american_keeps_american_and_eɪ_untouched() -> None:
+    cases = [
+        "/loʊn/",  # 已是美式
+        "/bɛd/",
+        "/bɝd/",
+        "/ˈfɑðɚ/",
+        "/əˈfɪsɚ/",
+        "/seɪ/",  # eɪ 里的 e 不能被改成 ɛ
+        "/laɪ/",
+        "/rɪˈzɪliənt/",
+        "",  # 空串原样返回
+    ]
+    for phonetic in cases:
+        assert to_american(phonetic) == phonetic, phonetic

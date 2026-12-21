@@ -11,7 +11,7 @@ Java 对照：
 - 自动提交模式（isolation_level=None），需要原子性时用 `transaction()` 显式包一层。
 
 迁移：
-- 版本号存在 `PRAGMA user_version` 里，当前 SCHEMA_VERSION = 11；
+- 版本号存在 `PRAGMA user_version` 里，当前 SCHEMA_VERSION = 13；
 - 建表语句全部是 `CREATE ... IF NOT EXISTS`，重复初始化不会报错；
 - v1 → v2：words 增加 mnemonic，review_logs 增加 note/advice，新增 word_forms
   词形缓存表；用 `ALTER TABLE ... ADD COLUMN` 原地升级，旧数据不丢；
@@ -41,6 +41,13 @@ Java 对照：
 - v10 → v11（PG）：words 增加 kind / extra_json（区分单词与短语）；
   新增 sentence_notes（按文章缓存的句子解析）。新表自动补齐，旧词条默认
   kind='word'、extra_json='{}'，无需数据回填。
+- v11 → v12（m9-3）：存量 words.phonetic 从英式记号一次性转为美式
+  （/əʊ/→/oʊ/、/ɒ/→/ɑ/、/ɜː/→/ɝ/、独立 /e/→/ɛ/、去长音符 /ː/）。
+  纯本地 REPLACE 链，不调 AI、不改释义与结构版本；规则与
+  services/phonetic_style.to_american 同语义，改一处要同步另一处。
+- v12 → v13（m9-3 补充）：v12 漏了牛津式双标记号（“(r)” 表示美式带 r，
+  如 /əˈfɪsə(r)/ 应转 /əˈfɪsɚ/）。v13 重跑同一条幂等 UPDATE：v12 已转换
+  过的音标结果不变，只补 “(r)” 系记号。
 """
 
 from __future__ import annotations
@@ -71,7 +78,37 @@ from .repositories import (
     WritingAttemptRepo,
 )
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 13
+
+# v12/v13 迁移共用：存量 words.phonetic 英式 → 美式的一次性转换。
+# 与 services/phonetic_style.to_american 同语义（改一处要同步另一处）：
+# REPLACE 嵌套从最内层往外依次执行——先换英式记号（含牛津式 “(r)” 双标
+# 记号），再去长音符 /ː/，最后独立 /e/ → /ɛ/（占位符 @EI@ 保护 /eɪ/）。
+PHONETIC_AMERICAN_UPDATE = """
+UPDATE words SET phonetic =
+REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+    REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+    REPLACE(phonetic,
+    'əʊ', 'oʊ'),
+    'eə(r)', 'ɛr'),
+    'eə', 'ɛr'),
+    'ɪə(r)', 'ɪr'),
+    'ɪə', 'ɪr'),
+    'ʊə(r)', 'ʊr'),
+    'ʊə', 'ʊr'),
+    'ɜː(r)', 'ɝ'),
+    'ɜːr', 'ɝ'),
+    'ɜː', 'ɝ'),
+    'ɜ(r)', 'ɝ'),
+    'ɜr', 'ɝ'),
+    'ə(r)', 'ɚ'),
+    '(r)', 'r'),
+    'ɒ', 'ɑ'),
+    'ː', ''),
+    'eɪ', '@EI@'),
+    'e', 'ɛ'),
+    '@EI@', 'eɪ')
+"""
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS profile (
@@ -503,6 +540,15 @@ class Database:
             # sentence_notes 已由上面的 CREATE TABLE IF NOT EXISTS 建好。
             self._add_column(conn, "words", "kind", "TEXT NOT NULL DEFAULT 'word'")
             self._add_column(conn, "words", "extra_json", "TEXT NOT NULL DEFAULT '{}'")
+
+        if version < 13:
+            # 存量音标口径统一为美式：REPLACE 嵌套从最内层往外依次执行——
+            # 先换英式记号（əʊ / 平滑音 / ɜː / 牛津式 “(r)” / ɒ），再去长音符
+            # /ː/，最后把独立的 /e/ 换成 /ɛ/（占位符 @EI@ 保护 /eɪ/ 不被误伤）。
+            # 只改 phonetic 一列：释义、例句、definition_version 都不动。
+            # v12 只覆盖基础英式记号；v13 补了牛津式 “(r)” 双标记号，UPDATE
+            # 幂等（美式记号不命中任何规则），v12 已跑过的库再跑一遍只补新规则。
+            conn.execute(PHONETIC_AMERICAN_UPDATE)
 
         # articles.metrics_json 属于 v8 的 M5.3 增量，但 M5.1 已经把 v8 发布出去了
         # （当时还没有这一列），所以不能放进 `version < 8` 分支，否则已经是 v8 的

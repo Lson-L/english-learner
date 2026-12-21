@@ -209,7 +209,7 @@ class WordPanel(QFrame):
             )
         elif definition_stale:
             self._status.setText(
-                "这条释义来自旧版查词，可能只有本句义；点「按本句重查」可补全其它常见义项。"
+                "这条释义来自旧版查词，义项可能不全、音标可能是英式；点「按本句重查」可更新。"
             )
 
     def update_definition(self, word: Word, sentence: str = "") -> None:

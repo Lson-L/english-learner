@@ -63,6 +63,8 @@ from ...services.srs import (
 )
 from ..audio import pronunciation_player
 from ..meaning_text import display_meaning_text
+from ..phonetics_dialog import PhoneticsDialog
+from ..widgets.phonetics_button import PhoneticsChartButton
 from ..widgets.speaker_button import SpeakerButton
 from .common import PageHeader, set_status
 
@@ -362,6 +364,10 @@ class ReviewPage(QWidget):
         self._pronounce_button = SpeakerButton()
         self._pronounce_button.clicked.connect(self._pronounce_current)
         phonetic_row.addWidget(self._pronounce_button)
+        # 音标表入口：与音标行同步显隐——正面（未露词）不显示，翻面后出现。
+        self._phonetics_button = PhoneticsChartButton()
+        self._phonetics_button.clicked.connect(self._open_phonetics_chart)
+        phonetic_row.addWidget(self._phonetics_button)
         phonetic_row.addStretch(1)
         box.addLayout(phonetic_row)
 
@@ -701,6 +707,8 @@ class ReviewPage(QWidget):
         self._pos_label.setVisible(bool(word.pos or word.is_phrase))
         # 默认隐藏，由各题型的“正面 / 翻面”方法按是否露词决定。
         self._pronounce_button.setVisible(False)
+        # 音标表入口与音标行同步：正面（未露词/音标）不显示，翻面后才出现。
+        self._phonetics_button.setVisible(False)
 
         self._context_label.setText(
             f"原文：{word.context_sentence}" if word.context_sentence else ""
@@ -769,6 +777,7 @@ class ReviewPage(QWidget):
         self._phonetic_label.setVisible(False)
         self._pos_label.setVisible(False)
         self._pronounce_button.setVisible(False)
+        self._phonetics_button.setVisible(False)
         self._context_label.setVisible(False)
 
         self._reveal_button.setText("想不起来，直接看答案（跳过）")
@@ -783,6 +792,7 @@ class ReviewPage(QWidget):
         self._lemma_label.setVisible(bool(self._lemma_label.text()))
         self._phonetic_label.setVisible(bool(self._current and self._current.phonetic))
         self._pos_label.setVisible(bool(self._current and self._current.pos))
+        self._phonetics_button.setVisible(bool(self._current and self._current.phonetic))
         # 短语没有单词发音（有道接口只接受单个单词），直接隐藏按钮。
         self._pronounce_button.setVisible(self._current is not None and not self._current.is_phrase)
         self._context_label.setVisible(bool(self._current and self._current.context_sentence))
@@ -825,6 +835,7 @@ class ReviewPage(QWidget):
         self._phonetic_label.setVisible(False)
         self._pos_label.setVisible(False)
         self._pronounce_button.setVisible(False)
+        self._phonetics_button.setVisible(False)
         self._context_label.setVisible(False)
 
         self._reveal_button.setText("想不起来，直接看答案（跳过）")
@@ -875,6 +886,7 @@ class ReviewPage(QWidget):
         self._phonetic_label.setVisible(bool(word.phonetic))
         self._pos_label.setVisible(bool(word.pos))
         self._pronounce_button.setVisible(not word.is_phrase)
+        self._phonetics_button.setVisible(bool(word.phonetic))
 
     def _available_modes(self) -> list[str]:
         """当前词可用的题型：语境（有题时）/ 看词 / 拼写（能出题时）。"""
@@ -916,6 +928,10 @@ class ReviewPage(QWidget):
             word.display_form or word.lemma,
             on_error=self._on_pronounce_failed,
         )
+
+    def _open_phonetics_chart(self) -> None:
+        """打开美式音标速查表（模态）；通用参考，与当前词无关，不泄题。"""
+        PhoneticsDialog(parent=self).exec()
 
     def _on_pronounce_failed(self, message: str) -> None:
         set_status(self._status, message, "error")
@@ -994,6 +1010,7 @@ class ReviewPage(QWidget):
         self._phonetic_label.setVisible(False)
         self._pos_label.setVisible(False)
         self._pronounce_button.setVisible(False)
+        self._phonetics_button.setVisible(False)
         self._context_label.setVisible(False)
         self._answer_box.setVisible(False)
 
@@ -1020,6 +1037,7 @@ class ReviewPage(QWidget):
         self._phonetic_label.setVisible(bool(word.phonetic))
         self._pos_label.setVisible(bool(word.pos))
         self._pronounce_button.setVisible(not word.is_phrase)
+        self._phonetics_button.setVisible(bool(word.phonetic))
         if self._recall_result is None:
             set_status(self._spelling_result, "已跳过输入，按实际记忆程度评分。", "hint")
             self._spelling_result.setVisible(True)
@@ -1068,6 +1086,7 @@ class ReviewPage(QWidget):
         self._phonetic_label.setVisible(bool(word.phonetic))
         self._pos_label.setVisible(bool(word.pos))
         self._pronounce_button.setVisible(not word.is_phrase)
+        self._phonetics_button.setVisible(bool(word.phonetic))
         self._context_label.setVisible(bool(word.context_sentence))
         self._answer_box.setVisible(True)
         self._rating_bar.setVisible(True)

@@ -1219,6 +1219,83 @@ def test_migrate_v9_database_adds_word_definition_version(tmp_path: Path) -> Non
         db.close()
 
 
+def test_migrate_v11_database_converts_phonetics_to_american(tmp_path: Path) -> None:
+    """v11 旧库升级到 v13：存量音标本地转为美式，不动释义与结构版本。"""
+    path = tmp_path / "v11.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE words (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            lemma TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            display_form TEXT NOT NULL DEFAULT '',
+            phonetic TEXT NOT NULL DEFAULT '',
+            pos TEXT NOT NULL DEFAULT '',
+            meaning_cn TEXT NOT NULL DEFAULT '',
+            meaning_en TEXT NOT NULL DEFAULT '',
+            example_en TEXT NOT NULL DEFAULT '',
+            example_cn TEXT NOT NULL DEFAULT '',
+            mnemonic TEXT NOT NULL DEFAULT '',
+            context_sentence TEXT NOT NULL DEFAULT '',
+            article_id INTEGER,
+            in_vocabulary INTEGER NOT NULL DEFAULT 0,
+            cefr_band TEXT NOT NULL DEFAULT '',
+            definition_version INTEGER NOT NULL DEFAULT 0,
+            kind TEXT NOT NULL DEFAULT 'word',
+            extra_json TEXT NOT NULL DEFAULT '{}',
+            status TEXT NOT NULL DEFAULT 'new',
+            ease REAL NOT NULL DEFAULT 2.5,
+            interval_days INTEGER NOT NULL DEFAULT 0,
+            repetitions INTEGER NOT NULL DEFAULT 0,
+            due_date TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        INSERT INTO words (lemma, phonetic, meaning_cn, in_vocabulary, definition_version,
+                           created_at, updated_at) VALUES
+            ('loan', '/ləʊn/', '贷款', 1, 3, '2026-12-01T08:00:00', '2026-12-01T08:00:00'),
+            ('hot', '/hɒt/', '热的', 1, 3, '2026-12-01T08:00:00', '2026-12-01T08:00:00'),
+            ('bird', '/bɜːd/', '鸟', 1, 3, '2026-12-01T08:00:00', '2026-12-01T08:00:00'),
+            ('bed', '/bed/', '床', 0, 3, '2026-12-01T08:00:00', '2026-12-01T08:00:00'),
+            ('say', '/seɪ/', '说', 1, 3, '2026-12-01T08:00:00', '2026-12-01T08:00:00'),
+            ('go', '/ɡoʊ/', '去', 1, 4, '2026-12-01T08:00:00', '2026-12-01T08:00:00'),
+            ('officer', '/əˈfɪsə(r)/', '职员', 1, 3, '2026-12-01T08:00:00', '2026-12-01T08:00:00'),
+            ('here', '/hɪə(r)/', '这里', 1, 3, '2026-12-01T08:00:00', '2026-12-01T08:00:00'),
+            ('car', '/kɑː(r)/', '汽车', 1, 3, '2026-12-01T08:00:00', '2026-12-01T08:00:00'),
+            ('empty', '', '空的', 0, 3, '2026-12-01T08:00:00', '2026-12-01T08:00:00');
+        PRAGMA user_version = 11;
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    db = Database(path)
+    try:
+        assert int(db.query_one("PRAGMA user_version")[0]) == 13
+        by_lemma = {row["lemma"]: row for row in db.query_all("SELECT lemma, phonetic FROM words")}
+        # 英式记号被转换（loan 正是用户报告的词）。
+        assert by_lemma["loan"]["phonetic"] == "/loʊn/"
+        assert by_lemma["hot"]["phonetic"] == "/hɑt/"
+        assert by_lemma["bird"]["phonetic"] == "/bɝd/"
+        assert by_lemma["bed"]["phonetic"] == "/bɛd/"
+        # 牛津式 “(r)” 双标记号转成美式儿化。
+        assert by_lemma["officer"]["phonetic"] == "/əˈfɪsɚ/"
+        assert by_lemma["here"]["phonetic"] == "/hɪr/"
+        assert by_lemma["car"]["phonetic"] == "/kɑr/"
+        # 已是美式、/eɪ/、空串原样保留。
+        assert by_lemma["go"]["phonetic"] == "/ɡoʊ/"
+        assert by_lemma["say"]["phonetic"] == "/seɪ/"
+        assert by_lemma["empty"]["phonetic"] == ""
+        # 只改音标：释义与结构版本不动（loan 的 in_vocabulary 也不受影响）。
+        loan = db.words.get_by_lemma("loan")
+        assert loan is not None
+        assert loan.meaning_cn == "贷款"
+        assert loan.definition_version == 3
+        assert loan.in_vocabulary is True
+    finally:
+        db.close()
+
+
 def test_migrate_v8_database_adds_real_text_tables_and_source_columns(tmp_path: Path) -> None:
     """v8 旧库升级到 v9：加来源列 / mode，建三张新表，旧文章默认 generated。"""
     path = tmp_path / "v8.db"

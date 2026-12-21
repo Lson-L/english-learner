@@ -25,6 +25,7 @@ from .dictionary_service import DEFINITION_VERSION
 from .json_utils import JsonParseError, as_str_list, as_text, parse_json_object
 from .learner_memory import LearnerMemory, load_memory
 from .level_progress import DifficultyHint
+from .phonetic_style import to_american
 from .prompts import (
     MEMORY_TASK_ARTICLE,
     PROMPT_VERSION,
@@ -306,7 +307,7 @@ def _parse_glossary(value: object, content: str = "") -> tuple[GlossaryEntry, ..
                 meaning_cn=meaning[:200],
                 lemma=lemma or word,
                 pos=as_text(entry.get("pos"))[:20],
-                phonetic=as_text(entry.get("phonetic"))[:60],
+                phonetic=to_american(as_text(entry.get("phonetic")))[:60],
             )
         )
         if len(items) >= MAX_GLOSSARY_ENTRIES:

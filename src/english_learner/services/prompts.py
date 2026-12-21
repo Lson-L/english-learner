@@ -50,7 +50,9 @@ if TYPE_CHECKING:  # 避免与 assessment_service 循环导入
 # pg-2：新增句子解析 prompt（PG4）。
 # m9-2a：查词义项不再返回英文释义（meaning_en），改为每个义项配一条 en+cn 短例句；
 #        预取与短语 prompt 同步去掉英文释义。
-PROMPT_VERSION = "m9-2a"
+# m9-3：查词 / 预取 / 短语 / 文章难词的音标口径统一改为美式
+#       （/oʊ/ /ɛ/ /ɝ/ /ɚ/，不用英式 /əʊ/ /e/ 与长音符）。
+PROMPT_VERSION = "m9-3"
 
 # ------------------------------------------------------------ 学习者记忆
 # 记忆按任务过滤：不同 AI 任务只该看到与自己相关的那几行。
@@ -292,7 +294,9 @@ def build_article_messages(
         f"{level} 学习者可能陌生的词（不要专有名词），word 用正文中的形态，"
         "meaning_cn 用 1. 2. 列出本句义与 1~2 个常见义项（只有一个常见义项时只写一条），"
         "每个义项不超过 12 字、总长不超过 40 字；"
-        "只给词、词性、音标和释义，不要例句和记忆方法；\n"
+        "只给词、词性、音标和释义，不要例句和记忆方法；"
+        "音标用美式英语音标并带斜杠（/oʊ/ 不写英式 /əʊ/、/ɛ/ 不写 /e/、"
+        "儿化用 /ɝ/ /ɚ/、不用长音符 /ː/，如 loan 写 /loʊn/）；\n"
     )
 
     feedback_rule = ""
@@ -1480,7 +1484,7 @@ def build_dictionary_messages(
     """查词请求：必须带上下文句子，否则 AI 容易给出不相关的义项。
 
     `learner_memory` 非空时提醒模型按学习者已暴露的薄弱点调整讲解深度；
-    为空时 prompt 与 M5.2 之前逐字节一致。
+    为空时不追加任何额外段落。音标口径为美式（General American）。
     """
     memory_block = ""
     if learner_memory.strip():
@@ -1528,7 +1532,10 @@ def build_dictionary_messages(
         "4. 每个义项都要给 example_en 和 example_cn：example_en 用该义项造一个"
         "不超过 12 个英文单词的完整短句，example_cn 是它的中文翻译；"
         "本句义项（in_context=true）的例句要贴合所在句子的语境；\n"
-        "5. phonetic 用国际音标并带斜杠，按原形标注；\n"
+        "5. phonetic 用美式英语音标（General American）并带斜杠，按原形标注："
+        "双元音 /oʊ/ 不写英式 /əʊ/，短元音 /ɛ/ 不写 /e/，/ɑ/ /ɔ/ 不写 /ɒ/ /ɔː/，"
+        "儿化重读用 /ɝ/、轻读用 /ɚ/，不要用长音符 /ː/"
+        "（loan 标 /loʊn/，bed 标 /bɛd/，bird 标 /bɝd/）；\n"
         "6. 词形说明只在 display_form 与 lemma 不同时写：在第一个（本句）义项的 "
         "meaning_cn 后用括号补一句（如 went 写成“去；走（go 的过去式）”）；"
         "两者相同（仅大小写不同也算相同）时 meaning_cn 里不要出现“原形”字样"
@@ -1603,7 +1610,9 @@ def build_prefetch_messages(entries: list[tuple[str, str]], level: str) -> list[
         "请为每个单词给出它在该句中的语境义，并附带 1~3 个常见义项，用于本地查词缓存。\n"
         "要求：\n"
         "1. word 原样返回输入里的写法；lemma 给词典原形（went→go、studies→study）；\n"
-        "2. phonetic 用国际音标并带斜杠，按原形标注；pos 用 v./n./adj. 等缩写；\n"
+        "2. phonetic 用美式英语音标并带斜杠，按原形标注"
+        "（/oʊ/ 不写英式 /əʊ/、/ɛ/ 不写 /e/、儿化用 /ɝ/ /ɚ/、不用长音符 /ː/，"
+        "如 loan 写 /loʊn/）；pos 用 v./n./adj. 等缩写；\n"
         "3. meaning_cn 用 1. 2. 3. 列出义项：本句义放第一个，其余为常见义项；"
         "每个义项不超过 12 字，总长不超过 45 字；只有一个常见义项时只写一条；\n"
         "4. 不要收录生僻、过时或专业义项；不同词性分别列出；义项只写中文，不要英文释义；\n"
@@ -1670,12 +1679,14 @@ def build_phrase_messages(
         "要求：\n"
         "1. 必须结合上下文句子判断语境义，本句义放第一位并标注（本句义）；\n"
         "2. type 只能是 phrasal_verb / collocation / idiom / pattern；\n"
-        "3. meaning_cn 用 1. 2. 列出 1~3 个义项；义项只写中文，不要英文释义；\n"
-        "4. structure 用中文说明组合方式；usage 不超过 60 字；\n"
-        "5. confusables 最多 3 条，每条给出中文区分；\n"
-        "6. example_en 必须体现该短语的典型用法，example_cn 是它的中文翻译；\n"
-        "7. cefr_band 只能是 A2/B1/B2/C1；\n"
-        "8. 只输出 JSON，不要解释、不要代码围栏。"
+        "3. phonetic 用美式英语音标并带斜杠"
+        "（/oʊ/ 不写英式 /əʊ/、/ɛ/ 不写 /e/、儿化用 /ɝ/ /ɚ/、不用长音符 /ː/）；\n"
+        "4. meaning_cn 用 1. 2. 列出 1~3 个义项；义项只写中文，不要英文释义；\n"
+        "5. structure 用中文说明组合方式；usage 不超过 60 字；\n"
+        "6. confusables 最多 3 条，每条给出中文区分；\n"
+        "7. example_en 必须体现该短语的典型用法，example_cn 是它的中文翻译；\n"
+        "8. cefr_band 只能是 A2/B1/B2/C1；\n"
+        "9. 只输出 JSON，不要解释、不要代码围栏。"
     )
     return [
         {"role": "system", "content": PHRASE_SYSTEM},

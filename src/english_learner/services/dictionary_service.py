@@ -30,6 +30,7 @@ from .ai_client import AIError
 from .ai_protocol import TextCompleter
 from .json_utils import JsonParseError, as_text, parse_json_object
 from .learner_memory import LearnerMemory, load_memory
+from .phonetic_style import to_american
 from .prompts import (
     MEMORY_TASK_DICTIONARY,
     PROMPT_VERSION,
@@ -64,10 +65,11 @@ ENRICH_TIMEOUT_SECONDS = 45.0
 _SENTENCE_DELIMITERS = ".!?\n"
 
 # 查词释义结构版本：0 = 旧版只有单条语境义；2 = 本句义 + 其它常见义项（带英文释义）；
-# 3 = 义项去掉英文释义，每个义项改配一条 en+cn 短例句（例句按义项编号串行存储）。
+# 3 = 义项去掉英文释义，每个义项改配一条 en+cn 短例句（例句按义项编号串行存储）；
+# 4 = 音标口径改为美式（/oʊ/ /ɛ/ /ɝ/ /ɚ/，不再用英式 /əʊ/ /e/ 与长音符）。
 # 命中旧版缓存时（仅限还没加入生词本的缓存词条）自动重查一次，
 # 已入生词本的词条保留用户可能编辑过的释义，只在卡片上提供“按本句重查”。
-DEFINITION_VERSION = 3
+DEFINITION_VERSION = 4
 
 # 多义项最多展示 5 条，再多卡片会显得臃肿。
 _MAX_SENSES = 5
@@ -397,7 +399,7 @@ class DictionaryService:
         return Word(
             lemma=lemma,
             display_form=display_form,
-            phonetic=as_text(data.get("phonetic")),
+            phonetic=to_american(as_text(data.get("phonetic"))),
             pos=as_text(data.get("pos")),
             meaning_cn=meaning_cn,
             # m9-2a 起不再存英文义项释义；旧词条里的历史数据保留在库中。
@@ -498,7 +500,7 @@ class DictionaryService:
             word = Word(
                 lemma=lemma,
                 display_form=surface if surface != lemma else "",
-                phonetic=as_text(item.get("phonetic"))[:60],
+                phonetic=to_american(as_text(item.get("phonetic")))[:60],
                 pos=as_text(item.get("pos"))[:20],
                 meaning_cn=meaning_cn,
                 definition_version=DEFINITION_VERSION,

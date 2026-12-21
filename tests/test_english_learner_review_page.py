@@ -464,6 +464,7 @@ def test_spelling_card_shows_prompt_and_hides_word(db: Database, tmp_path: Path)
     assert page._spelling_box.isHidden() is False
     assert page._word_label.isHidden() is True
     assert page._phonetic_label.isHidden() is True
+    assert page._phonetics_button.isHidden() is True
     assert page._prompt_meaning.text() == "第一个字母"
     assert page._prompt_context.text() == "This is ____."
     assert "alpha" not in page._prompt_context.text()
@@ -1002,10 +1003,13 @@ def test_context_card_masks_sentence_and_logs_mode(db: Database, tmp_path: Path)
     assert "____" in question.masked_sentence
     assert page._context_box.isHidden() is False
     assert page._word_label.isHidden() is True
+    # 正面不能露音标表入口（与音标行同步显隐），翻面后才出现。
+    assert page._phonetics_button.isHidden() is True
 
     page._choose_context(question.answer_index)
 
     assert page._revealed is True
+    assert page._phonetics_button.isHidden() is False
     assert page._rating_hint.text().startswith("选对了")
     current_id = page._current.id
     assert current_id is not None

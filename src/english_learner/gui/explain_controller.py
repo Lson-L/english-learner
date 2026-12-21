@@ -336,7 +336,7 @@ class ExplainController(QObject):
         if result.context_mismatch:
             return "这条短语释义来自另一句上下文；如含义不符，点「按本句重查」。"
         if result.definition_stale:
-            return "这条短语释义来自旧版缓存；可点「按本句重查」补全。"
+            return "这条短语释义来自旧版缓存，音标可能是英式；可点「按本句重查」更新。"
         return "确认后点「加入生词本」，会在正文中高亮这个短语。"
 
     def _on_phrase_failed(self, message: str, request_id: int | None = None) -> None:
