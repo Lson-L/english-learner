@@ -391,10 +391,14 @@ class ReviewConfig:
 
     `spelling_enabled`：是否要求默写英文。默认关闭，只做看词回忆——先保证
     「看到词能想起意思」的闭环，需要产出练习时再手动打开。
+
+    `context_enabled`：新词（`repetitions == 0`）是否优先做语境识别
+    （挖空例句四选一）。默认关闭，开启前新词也走看词回忆。
     """
 
     daily_limit: int = DEFAULT_DAILY_REVIEW_LIMIT
     spelling_enabled: bool = False
+    context_enabled: bool = False
 
     def normalized(self) -> ReviewConfig:
         """把目标数限制在合理范围，否则回退默认值。"""
@@ -403,13 +407,18 @@ class ReviewConfig:
         except (TypeError, ValueError):
             limit = DEFAULT_DAILY_REVIEW_LIMIT
         limit = min(max(limit, MIN_DAILY_REVIEW_LIMIT), MAX_DAILY_REVIEW_LIMIT)
-        return ReviewConfig(daily_limit=limit, spelling_enabled=bool(self.spelling_enabled))
+        return ReviewConfig(
+            daily_limit=limit,
+            spelling_enabled=bool(self.spelling_enabled),
+            context_enabled=bool(self.context_enabled),
+        )
 
     def to_dict(self) -> dict[str, Any]:
         config = self.normalized()
         return {
             "daily_limit": config.daily_limit,
             "spelling_enabled": config.spelling_enabled,
+            "context_enabled": config.context_enabled,
         }
 
     @classmethod
@@ -426,7 +435,12 @@ class ReviewConfig:
             spelling = raw_spelling.strip().lower() in ("1", "true", "yes", "on")
         else:
             spelling = bool(raw_spelling)
-        return cls(daily_limit=limit, spelling_enabled=spelling).normalized()
+        context = _coerce_bool(data.get("context_enabled", False))
+        return cls(
+            daily_limit=limit,
+            spelling_enabled=spelling,
+            context_enabled=context,
+        ).normalized()
 
 
 class ConfigStore:

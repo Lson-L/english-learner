@@ -503,6 +503,11 @@ class SettingsPage(QWidget):
         self._spelling_check.setChecked(self._review.spelling_enabled)
         self._spelling_check.toggled.connect(self._on_spelling_toggled)
         form.addRow(self._form_label("拼写输入"), self._spelling_check)
+
+        self._context_check = QCheckBox("新词先用语境识别（例句挖空四选一）")
+        self._context_check.setChecked(self._review.context_enabled)
+        self._context_check.toggled.connect(self._on_context_toggled)
+        form.addRow(self._form_label("语境识别"), self._context_check)
         card.body.addLayout(form)
 
         self._review_status = QLabel("")
@@ -510,7 +515,8 @@ class SettingsPage(QWidget):
 
         note = QLabel(
             "每日目标只决定当天先复习多少个；没做完的到期词会留在积压里，"
-            "可以随时加练，不会丢失进度。拼写默认关闭，先保证看到词能想起意思。"
+            "可以随时加练，不会丢失进度。拼写与语境识别默认都关闭，"
+            "默认只做看词回忆，先保证看到词能想起意思。"
         )
         note.setObjectName("muted")
         note.setWordWrap(True)
@@ -523,6 +529,10 @@ class SettingsPage(QWidget):
 
     def _on_spelling_toggled(self, checked: bool) -> None:
         self._review = replace(self._review, spelling_enabled=bool(checked))
+        self._save_review_preference()
+
+    def _on_context_toggled(self, checked: bool) -> None:
+        self._review = replace(self._review, context_enabled=bool(checked))
         self._save_review_preference()
 
     def _save_review_preference(self) -> None:

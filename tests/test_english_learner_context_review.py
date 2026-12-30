@@ -142,20 +142,31 @@ def test_build_context_question_skips_phrases_and_missing_sentences() -> None:
     assert build_context_question(no_sentence, pool, seed=1) is None
 
 
-def test_session_plan_uses_context_for_new_words() -> None:
+def test_session_plan_uses_context_for_new_words_when_enabled() -> None:
     words = [make_word(1, "cat", context="The cat sat on the warm mat.")]
     pool = words + [make_word(index, name) for index, name in enumerate(("dog", "fox", "owl"), 2)]
 
-    cards = build_session_plan(words, context_pool=pool, context_seed=5)
+    cards = build_session_plan(words, context_enabled=True, context_pool=pool, context_seed=5)
 
     assert cards[0].mode == CARD_CONTEXT
     assert cards[0].context is not None
 
 
+def test_session_plan_disables_context_by_default() -> None:
+    """语境识别默认关闭：即使干扰项池齐全，新词也只排看词回忆。"""
+    words = [make_word(1, "cat", context="The cat sat on the warm mat.")]
+    pool = words + [make_word(index, name) for index, name in enumerate(("dog", "fox", "owl"), 2)]
+
+    cards = build_session_plan(words, context_pool=pool, context_seed=5)
+
+    assert cards[0].mode == CARD_RECOGNITION
+    assert cards[0].context is None
+
+
 def test_session_plan_keeps_old_behavior_without_pool() -> None:
     words = [make_word(1, "cat", context="The cat sat on the warm mat.")]
 
-    cards = build_session_plan(words, context_pool=None)
+    cards = build_session_plan(words, context_enabled=True, context_pool=None)
 
     assert cards[0].mode == CARD_RECOGNITION
     assert cards[0].context is None
@@ -165,7 +176,7 @@ def test_session_plan_does_not_use_context_after_first_successful_review() -> No
     words = [make_word(1, "cat", context="The cat sat on the warm mat.", repetitions=1)]
     pool = words + [make_word(index, name) for index, name in enumerate(("dog", "fox", "owl"), 2)]
 
-    cards = build_session_plan(words, context_pool=pool, context_seed=5)
+    cards = build_session_plan(words, context_enabled=True, context_pool=pool, context_seed=5)
 
     assert cards[0].mode != CARD_CONTEXT
 
@@ -174,6 +185,12 @@ def test_session_plan_allows_context_when_spelling_is_disabled() -> None:
     words = [make_word(1, "cat", context="The cat sat on the warm mat.")]
     pool = words + [make_word(index, name) for index, name in enumerate(("dog", "fox", "owl"), 2)]
 
-    cards = build_session_plan(words, spelling_enabled=False, context_pool=pool, context_seed=5)
+    cards = build_session_plan(
+        words,
+        spelling_enabled=False,
+        context_enabled=True,
+        context_pool=pool,
+        context_seed=5,
+    )
 
     assert cards[0].mode == CARD_CONTEXT

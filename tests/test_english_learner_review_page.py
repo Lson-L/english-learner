@@ -54,11 +54,18 @@ def make_context(
     tmp_path: Path,
     *,
     spelling: bool = True,
+    context: bool = False,
     daily_limit: int = 20,
 ) -> AppContext:
-    """默认给旧用例开启拼写，避免它们同时验证新开关；新用例显式关闭。"""
+    """默认给旧用例开启拼写，避免它们同时验证新开关；语境识别默认关闭。"""
     store = ConfigStore(tmp_path / "config.json")
-    store.save_review(ReviewConfig(daily_limit=daily_limit, spelling_enabled=spelling))
+    store.save_review(
+        ReviewConfig(
+            daily_limit=daily_limit,
+            spelling_enabled=spelling,
+            context_enabled=context,
+        )
+    )
     return AppContext(
         AIConfig(base_url="https://api.example.com/v1", api_key="sk-test", model="test"),
         store,
@@ -441,7 +448,7 @@ def test_phrase_card_contest_mode_skipped(db: Database, tmp_path: Path) -> None:
         make_word("look up", pos="phrase", meaning_cn="查阅", repetitions=0, kind="phrase")
     )
 
-    page = ReviewPage(make_context(db, tmp_path))
+    page = ReviewPage(make_context(db, tmp_path, context=True))
     page.on_activated()
     page._start_session()
 
@@ -985,13 +992,29 @@ def test_end_session_early_saves_partial_progress(db: Database, tmp_path: Path) 
     assert db.stats.get().reviews_done == 2
 
 
-def test_context_card_masks_sentence_and_logs_mode(db: Database, tmp_path: Path) -> None:
-    """M7.4：新词优先语境识别；选中后按实际评分，日志记录 context 模式。"""
+def test_context_disabled_by_default_uses_recognition(db: Database, tmp_path: Path) -> None:
+    """语境识别默认关闭：新词即使能出语境题，也只排看词回忆。"""
     get_app()
     for lemma in ("alpha", "beta", "gamma", "delta"):
         db.words.upsert(make_word(lemma))
 
-    page = ReviewPage(make_context(db, tmp_path))
+    page = ReviewPage(make_context(db, tmp_path, spelling=False))
+    page.on_activated()
+    page._start_session()
+
+    assert page._current_mode == CARD_RECOGNITION
+    assert page._mode_label.text() == "看词回忆"
+    assert page._context_pool  # 干扰项池仍已准备，只是本轮不启用语境题。
+    assert page._available_modes() == [CARD_RECOGNITION, CARD_SPELLING]
+
+
+def test_context_card_masks_sentence_and_logs_mode(db: Database, tmp_path: Path) -> None:
+    """M7.4：开启语境识别后新词优先语境题；选中后按实际评分，日志记录 context 模式。"""
+    get_app()
+    for lemma in ("alpha", "beta", "gamma", "delta"):
+        db.words.upsert(make_word(lemma))
+
+    page = ReviewPage(make_context(db, tmp_path, context=True))
     page.on_activated()
     page._start_session()
 
@@ -1025,7 +1048,7 @@ def test_switch_mode_cycles_between_available_modes(db: Database, tmp_path: Path
     for lemma in ("alpha", "beta", "gamma", "delta"):
         db.words.upsert(make_word(lemma))
 
-    page = ReviewPage(make_context(db, tmp_path))
+    page = ReviewPage(make_context(db, tmp_path, context=True))
     page.on_activated()
     page._start_session()
     word_id = page._current.id
@@ -1095,7 +1118,7 @@ def test_pronounce_button_shown_after_context_answer(db: Database, tmp_path: Pat
     for lemma in ("alpha", "beta", "gamma", "delta"):
         db.words.upsert(make_word(lemma))
 
-    page = ReviewPage(make_context(db, tmp_path))
+    page = ReviewPage(make_context(db, tmp_path, context=True))
     page.on_activated()
     page._start_session()
 

@@ -112,6 +112,7 @@ def build_session_plan(
     history: ReviewHistory | None = None,
     *,
     spelling_enabled: bool = True,
+    context_enabled: bool = False,
     context_pool: tuple[Word, ...] | list[Word] | None = None,
     context_seed: int = 0,
 ) -> list[ReviewCard]:
@@ -119,8 +120,9 @@ def build_session_plan(
 
     `spelling_enabled=False` 时只排认义类卡片（语境识别 / 看词回忆）：
     用户当前只需要「看到词能想起意思」，不要求产出拼写。
-    `context_pool` 是语境题的干扰项池（通常是全部生词）；不传则本轮回退
-    旧的看词 / 拼写编排，保证旧测试与旧行为不变。
+    `context_enabled=False`（默认）时不再为新词生成语境题，统一走看词回忆；
+    开启后且 `context_pool` 有干扰项池时，`repetitions == 0` 的新词优先语境识别。
+    `context_pool` 不传则本轮回退旧的看词 / 拼写编排，保证旧测试与旧行为不变。
     """
     records = history or {}
     pool = tuple(context_pool or ())
@@ -128,7 +130,7 @@ def build_session_plan(
     for index, word in enumerate(words):
         rating, verdict = records.get(word.id or -1, (0, ""))
         context = None
-        if pool and int(word.repetitions) <= 0:
+        if context_enabled and pool and int(word.repetitions) <= 0:
             context = build_context_question(word, pool, seed=context_seed + index)
         if spelling_enabled:
             mode = plan_card(

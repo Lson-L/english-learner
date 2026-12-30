@@ -236,17 +236,21 @@ def test_review_config_falls_back_and_clamps(tmp_path: Path) -> None:
     assert store.load_review() == ReviewConfig()
 
     store.path.write_text(
-        json.dumps({"review": {"daily_limit": 0, "spelling_enabled": "false"}}),
+        json.dumps(
+            {"review": {"daily_limit": 0, "spelling_enabled": "false", "context_enabled": "true"}}
+        ),
         encoding="utf-8",
     )
     loaded = store.load_review()
     assert loaded.daily_limit == MIN_DAILY_REVIEW_LIMIT
     assert loaded.spelling_enabled is False
+    assert loaded.context_enabled is True
 
     store.save_review(ReviewConfig(daily_limit=9999))
     assert store.load_review().daily_limit == MAX_DAILY_REVIEW_LIMIT
 
     assert ReviewConfig().daily_limit == DEFAULT_DAILY_REVIEW_LIMIT
+    assert ReviewConfig().context_enabled is False
 
 
 def test_save_removes_legacy_flat_ai_fields(tmp_path: Path) -> None:

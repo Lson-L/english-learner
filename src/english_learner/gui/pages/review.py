@@ -99,8 +99,7 @@ _LOG_MODES = {
 }
 
 _IDLE_HINT = (
-    "系统会按每个词的学习阶段自动安排：新词先看词回忆，熟悉后加入拼写；"
-    "忘记或写错的词会先认一遍再默写。"
+    "系统会按每个词的学习阶段自动安排：新词先认义，熟悉后加入拼写；忘记或写错的词会先认一遍再默写。"
 )
 
 
@@ -151,6 +150,8 @@ class ReviewPage(QWidget):
         self._context_question: ContextQuestion | None = None
         self._context_pool: tuple[Word, ...] = ()
         self._context_seed = 0
+        # 本轮是否开启语境识别（来自「设置 → 复习」开关，默认关闭）。
+        self._context_enabled = False
 
         # 撤销上一张：记录评分前的词条与刚写入的日志 id。
         self._last_undo: _UndoState | None = None
@@ -578,7 +579,7 @@ class ReviewPage(QWidget):
             self._idle_title.setText(f"今天先复习 {batch} 个词")
             base_hint = (
                 _IDLE_HINT
-                if review_config.spelling_enabled
+                if review_config.spelling_enabled or review_config.context_enabled
                 else "系统按到期顺序安排看词回忆：先想意思，翻面后按 1~4 评分；"
                 "忘记或模糊的词会更早再次出现。"
             )
@@ -596,8 +597,8 @@ class ReviewPage(QWidget):
                 hint = (
                     f"{base_hint}\n今天到期 {due_count} 个，完成每日目标还差 {remaining_goal} 个。"
                 )
-            if not review_config.spelling_enabled:
-                hint += "\n当前只做看词回忆；需要默写可在「设置 → 复习」里打开拼写输入。"
+            if not review_config.spelling_enabled and not review_config.context_enabled:
+                hint += "\n当前只做看词回忆；需要语境识别或默写可在「设置 → 复习」里打开对应开关。"
             self._idle_hint.setText(hint)
             self._start_button.setText("开始复习")
             self._start_button.setEnabled(True)
@@ -610,6 +611,7 @@ class ReviewPage(QWidget):
         self._spell_input_active = False
         self._context_question = None
         self._context_pool = ()
+        self._context_enabled = False
         # 回到概览等于放弃本轮内存状态；已评分的卡片早已落库，不受影响。
         self._session = []
         self._index = 0
@@ -644,12 +646,14 @@ class ReviewPage(QWidget):
             [word.id for word in words if word.id is not None]
         )
         # M7.4：语境题的干扰项从全部生词里取；种子按当天固定，同一天可复现。
+        self._context_enabled = review_config.context_enabled
         self._context_pool = tuple(self._context.word_repo.list_all())
         self._context_seed = int(today_str().replace("-", "") or 0)
         self._session = build_session_plan(
             words,
             history,
             spelling_enabled=review_config.spelling_enabled,
+            context_enabled=self._context_enabled,
             context_pool=self._context_pool,
             context_seed=self._context_seed,
         )
@@ -805,7 +809,7 @@ class ReviewPage(QWidget):
 
     # -------------------------------------------------------------- 语境识别
     def _context_question_for(self, word: Word) -> ContextQuestion | None:
-        if not self._context_pool:
+        if not self._context_enabled or not self._context_pool:
             return None
         return build_context_question(
             word, self._context_pool, seed=self._context_seed + self._index
